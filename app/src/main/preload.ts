@@ -1,0 +1,51 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof import('electron');
+
+contextBridge.exposeInMainWorld('lmx', {
+  platform: process.platform,
+  demo: process.argv.includes('--lmx-demo'),
+  onboard: process.argv.includes('--lmx-onboard'),
+  send: (msg: unknown): Promise<boolean> => ipcRenderer.invoke('lmx:send', msg),
+  onEvent: (cb: (msg: unknown) => void): (() => void) => {
+    const handler = (_e: unknown, m: unknown) => cb(m);
+    ipcRenderer.on('lmx:event', handler);
+    return () => {
+      ipcRenderer.removeListener('lmx:event', handler);
+    };
+  },
+  setIcon: (dataUrl: string): Promise<boolean> => ipcRenderer.invoke('lmx:setIcon', dataUrl),
+  status: (): Promise<{ running: boolean; error: string | null }> => ipcRenderer.invoke('lmx:status'),
+  downloads: (): Promise<unknown> => ipcRenderer.invoke('lmx:downloads'),
+  download: (action: string, model: string, variant: string): Promise<boolean> => ipcRenderer.invoke('lmx:download', { action, model, variant }),
+  chooseModelsDir: (): Promise<unknown> => ipcRenderer.invoke('lmx:chooseModelsDir'),
+  reveal: (model: string, variant: string): Promise<boolean> => ipcRenderer.invoke('lmx:reveal', { model, variant }),
+  setTheme: (theme: string): Promise<boolean> => ipcRenderer.invoke('lmx:theme', theme),
+  copy: (text: string): Promise<boolean> => ipcRenderer.invoke('lmx:copy', text),
+  agentSettings: (patch?: unknown): Promise<unknown> => ipcRenderer.invoke('lmx:agentSettings', patch ?? null),
+  chooseWorkspace: (): Promise<string | null> => ipcRenderer.invoke('lmx:chooseWorkspace'),
+  perf: (patch?: unknown): Promise<{ maxSpeed: boolean } | null> => ipcRenderer.invoke('lmx:perf', patch ?? null),
+  showAgentBrowser: (): Promise<boolean> => ipcRenderer.invoke('lmx:showAgentBrowser'),
+  keepAwake: (on: boolean): Promise<boolean> => ipcRenderer.invoke('lmx:keepAwake', on),
+  hubSearch: (q: string): Promise<unknown> => ipcRenderer.invoke('lmx:hubSearch', q),
+  modelRepos: (model: string): Promise<unknown> => ipcRenderer.invoke('lmx:modelRepos', model),
+  hubRepo: (repo: string, model?: string): Promise<unknown> => ipcRenderer.invoke('lmx:hubRepo', repo, model),
+  hubAdd: (repo: string, variant: string, model?: string): Promise<unknown> => ipcRenderer.invoke('lmx:hubAdd', repo, variant, model),
+  lockState: (): Promise<unknown> => ipcRenderer.invoke('lmx:lockState'),
+  unlock: (pin: string): Promise<unknown> => ipcRenderer.invoke('lmx:unlock', pin),
+  lockEnable: (pin: string, data: unknown, plain: unknown): Promise<boolean> => ipcRenderer.invoke('lmx:lockEnable', pin, data, plain),
+  lsRestore: (): Promise<Record<string, string> | null> => ipcRenderer.invoke('lmx:lsRestore'),
+  lockDisable: (pin: string): Promise<unknown> => ipcRenderer.invoke('lmx:lockDisable', pin),
+  vaultSave: (data: unknown): Promise<boolean> => ipcRenderer.invoke('lmx:vaultSave', data),
+  lockNow: (): Promise<boolean> => ipcRenderer.invoke('lmx:lockNow'),
+  panic: (): Promise<string[] | null> => ipcRenderer.invoke('lmx:panic'),
+  browserBounds: (r: unknown): Promise<boolean> => ipcRenderer.invoke('lmx:browserBounds', r),
+  browserNav: (action: string, arg?: number | string): Promise<unknown> => ipcRenderer.invoke('lmx:browserNav', action, arg),
+  showItem: (p: string): Promise<boolean> => ipcRenderer.invoke('lmx:showItem', p),
+  pickFiles: (): Promise<unknown[]> => ipcRenderer.invoke('lmx:pickFiles'),
+  updateCheck: (): Promise<unknown> => ipcRenderer.invoke('lmx:updateCheck'),
+  updateInstall: (): Promise<string | null> => ipcRenderer.invoke('lmx:updateInstall'),
+  blobPut: (id: string, data: string): Promise<boolean> => ipcRenderer.invoke('lmx:blobPut', id, data),
+  blobGet: (id: string): Promise<string | null> => ipcRenderer.invoke('lmx:blobGet', id),
+  blobDrop: (ids: string[]): Promise<boolean> => ipcRenderer.invoke('lmx:blobDrop', ids),
+  readFiles: (paths: string[]): Promise<unknown[]> => ipcRenderer.invoke('lmx:readFiles', paths),
+  filePath: (f: File): string => { try { return webUtils.getPathForFile(f); } catch { return ''; } },
+});

@@ -1,0 +1,91 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 kc;
+    F32 vc;
+    F32 kb;
+    F32 vb;
+    F32 pr;
+    F32 dout;
+    F32 ds;
+    F32 dq;
+    U32 ctxn;
+    uint s;
+    float scale;
+} p;
+
+const uint JMAX = 1032u;
+
+shared float dos[8][128];
+shared float sc[8][JMAX];
+shared float red[256];
+shared float stat[8];
+
+void main() {
+    uint a = gl_WorkGroupID.x;
+    uint h = gl_WorkGroupID.y;
+    uint g = h / 8u;
+    uint tid = gl_LocalInvocationID.x;
+    uint J = p.s + 8u;
+    for (uint i = tid; i < 1024u; i += 256u) {
+        uint k = i / 128u;
+        uint d = i % 128u;
+        dos[k][d] = p.dout.v[((a * 8u + k) * 16u + h) * 128u + d];
+    }
+    barrier();
+    uint ca = p.ctxn.v[a];
+    for (uint j = tid; j < J; j += 256u) {
+        bool valid = j >= p.s || j < ca;
+        float s8[8];
+        for (uint k = 0u; k < 8u; k++) s8[k] = 0.0;
+        if (valid) {
+            for (uint d = 0u; d < 128u; d++) {
+                float vv = j < p.s ? p.vc.v[(j * 2u + g) * 128u + d] : p.vb.v[((a * 8u + j - p.s) * 2u + g) * 128u + d];
+                for (uint k = 0u; k < 8u; k++) s8[k] += dos[k][d] * vv;
+            }
+        }
+        for (uint k = 0u; k < 8u; k++) sc[k][j] = s8[k];
+    }
+    barrier();
+    uint k = tid / 32u;
+    uint l = tid % 32u;
+    uint pbase = ((a * 16u + h) * 8u + k) * J;
+    float dsum = 0.0;
+    for (uint j = l; j < J; j += 32u) dsum += p.pr.v[pbase + j] * sc[k][j];
+    red[tid] = dsum;
+    barrier();
+    if (l == 0u) {
+        float s = 0.0;
+        for (uint i = 0u; i < 32u; i++) s += red[tid + i];
+        stat[k] = s;
+    }
+    barrier();
+    float dk = stat[k];
+    for (uint j = l; j < J; j += 32u) {
+        float v = p.pr.v[pbase + j] * (sc[k][j] - dk);
+        sc[k][j] = v;
+        p.ds.v[pbase + j] = v;
+    }
+    barrier();
+    uint dq = l * 4u;
+    vec4 acc = vec4(0.0);
+    for (uint j = 0u; j < J; j++) {
+        float dv = sc[k][j];
+        if (dv == 0.0) continue;
+        uint ko = j < p.s ? (j * 2u + g) * 128u + dq : ((a * 8u + j - p.s) * 2u + g) * 128u + dq;
+        vec4 kv = j < p.s ? vec4(p.kc.v[ko], p.kc.v[ko + 1u], p.kc.v[ko + 2u], p.kc.v[ko + 3u]) : vec4(p.kb.v[ko], p.kb.v[ko + 1u], p.kb.v[ko + 2u], p.kb.v[ko + 3u]);
+        acc += dv * kv;
+    }
+    acc *= p.scale;
+    uint oo = ((a * 8u + k) * 16u + h) * 128u + dq;
+    p.dq.v[oo] = acc.x;
+    p.dq.v[oo + 1u] = acc.y;
+    p.dq.v[oo + 2u] = acc.z;
+    p.dq.v[oo + 3u] = acc.w;
+}

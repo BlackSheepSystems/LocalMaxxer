@@ -1,0 +1,42 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 gn;
+    F32 hist;
+    F32 w;
+    F32 g;
+    F32 x;
+    uint ch;
+    uint taps;
+    uint dil;
+    uint n_tok;
+    F32 ck;
+    uint ck_t;
+    uint ck_n;
+    uint ck_stride;
+} p;
+
+void main() {
+    uint c = gl_GlobalInvocationID.x;
+    if (c >= p.ch) return;
+    uint hl = p.dil * (p.taps - 1u);
+    for (uint t = 0; t < p.n_tok; t++) {
+        uint o = t * p.ch + c;
+        float cur = p.gn.v[o];
+        float acc = p.w.v[c * p.taps + p.taps - 1u] * cur;
+        for (uint j = 0; j + 1u < p.taps; j++) acc += p.w.v[c * p.taps + j] * p.hist.v[(hl - p.dil * (p.taps - 1u - j)) * p.ch + c];
+        for (uint k = 0; k + 1u < hl; k++) p.hist.v[k * p.ch + c] = p.hist.v[(k + 1u) * p.ch + c];
+        p.hist.v[(hl - 1u) * p.ch + c] = cur;
+        float conv = acc / (1.0 + exp(-acc));
+        p.x.v[o] += p.g.v[o] + conv;
+        if (t >= p.ck_t && t - p.ck_t < p.ck_n) {
+            uint so = (t - p.ck_t) * p.ck_stride;
+            for (uint k = 0; k < hl; k++) p.ck.v[so + k * p.ch + c] = p.hist.v[k * p.ch + c];
+        }
+    }
+}

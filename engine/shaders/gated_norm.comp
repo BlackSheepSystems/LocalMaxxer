@@ -1,0 +1,41 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 128) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 o;
+    F32 w;
+    F32 z;
+    F32 y;
+    uint d;
+    float eps;
+    uint heads;
+    uint o_stride;
+    uint z_stride;
+    uint silu;
+} p;
+
+shared float red[128];
+
+void main() {
+    uint t = gl_WorkGroupID.x / p.heads;
+    uint hh = gl_WorkGroupID.x % p.heads;
+    uint j = gl_LocalInvocationID.x;
+    uint idx = t * p.o_stride + hh * p.d + j;
+    float v = p.o.v[idx];
+    float s = subgroupAdd(v * v);
+    if (subgroupElect()) red[gl_SubgroupID] = s;
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0; i < gl_NumSubgroups; i++) tot += red[i];
+    float r = inversesqrt(tot / float(p.d) + p.eps);
+    float zv = p.z.v[t * p.z_stride + hh * p.d + j];
+    float g = 1.0 / (1.0 + exp(-zv));
+    if (p.silu != 0u) g *= zv;
+    p.y.v[idx] = p.w.v[j] * v * r * g;
+}

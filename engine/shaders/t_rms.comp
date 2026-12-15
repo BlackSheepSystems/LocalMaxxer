@@ -1,0 +1,60 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 128) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 x;
+    F32 w;
+    F32 y;
+    F32 rstd;
+    F32 dy;
+    F32 dx;
+    uint g;
+    uint mode;
+    float eps;
+    uint acc;
+} p;
+
+shared float red[128];
+shared float red2[128];
+
+void main() {
+    uint row = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    uint base = row * p.g;
+    if (p.mode == 0u) {
+        float s = 0.0;
+        for (uint i = tid; i < p.g; i += 128u) {
+            float v = p.x.v[base + i];
+            s += v * v;
+        }
+        red[tid] = s;
+        barrier();
+        for (uint st = 64u; st > 0u; st >>= 1) {
+            if (tid < st) red[tid] += red[tid + st];
+            barrier();
+        }
+        float r = inversesqrt(red[0] / float(p.g) + p.eps);
+        for (uint i = tid; i < p.g; i += 128u) p.y.v[base + i] = p.x.v[base + i] * r * p.w.v[i];
+        if (tid == 0u) p.rstd.v[row] = r;
+    } else {
+        float r = p.rstd.v[row];
+        float s = 0.0;
+        for (uint i = tid; i < p.g; i += 128u) s += p.x.v[base + i] * r * p.dy.v[base + i] * p.w.v[i];
+        red[tid] = s;
+        barrier();
+        for (uint st = 64u; st > 0u; st >>= 1) {
+            if (tid < st) red[tid] += red[tid + st];
+            barrier();
+        }
+        float mean = red[0] / float(p.g);
+        for (uint i = tid; i < p.g; i += 128u) {
+            float xh = p.x.v[base + i] * r;
+            float v = r * (p.dy.v[base + i] * p.w.v[i] - xh * mean);
+            p.dx.v[base + i] = (p.acc != 0u ? p.dx.v[base + i] : 0.0) + v;
+        }
+    }
+}

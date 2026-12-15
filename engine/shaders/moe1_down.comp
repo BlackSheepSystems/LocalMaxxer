@@ -1,0 +1,117 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 256) in;
+
+#include "tile.glsl"
+
+layout(push_constant) uniform P {
+    U32 tab;
+    F32 hh;
+    F32 y;
+    U32 cnt;
+    uint cols;
+    uint rows;
+    uint n_exp;
+    uint dyn;
+    U32 grid;
+    uint kind;
+    F32 eb;
+    uint oai;
+    uint lne;
+} p;
+
+const uint ROWS = 16u;
+const uint LANES = 16u;
+const uint CH = 512u;
+
+shared float hs[8u * CH];
+shared float red[256];
+
+float q4k_sub_hs(U32 w, uint row, uint cols, uint j, uint hb) {
+    uint sb = j >> 3;
+    uint s = j & 7u;
+    uint base = row * ((cols >> 8) * 36u) + sb * 36u;
+    vec2 dm = unpackHalf2x16(w.v[base]);
+    uint scv;
+    uint mn;
+    if (s < 4u) {
+        scv = q4k_byte(w, base + 1u, s) & 63u;
+        mn = q4k_byte(w, base + 1u, s + 4u) & 63u;
+    } else {
+        scv = (q4k_byte(w, base + 1u, s + 4u) & 0xFu) | ((q4k_byte(w, base + 1u, s - 4u) >> 6u) << 4u);
+        mn = (q4k_byte(w, base + 1u, s + 4u) >> 4u) | ((q4k_byte(w, base + 1u, s) >> 6u) << 4u);
+    }
+    uint qb = base + 4u + 8u * (s >> 1);
+    uint shift = 4u * (s & 1u);
+    float sum = 0.0;
+    float xs = 0.0;
+    for (uint k = 0u; k < 8u; k++) {
+        uint q = w.v[qb + k] >> shift;
+        for (uint e = 0u; e < 4u; e++) {
+            float xv = hs[hb + 4u * k + e];
+            sum += float((q >> (8u * e)) & 0xFu) * xv;
+            xs += xv;
+        }
+    }
+    return dm.x * float(scv) * sum - dm.y * float(mn) * xs;
+}
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint lr = tid / LANES;
+    uint lt = tid % LANES;
+    uint row = gl_WorkGroupID.x * ROWS + lr;
+    uint n_exp = min(p.dyn != 0u ? p.cnt.v[0] : p.n_exp, 8u);
+    float acc = 0.0;
+    float v[8];
+    for (uint c0 = 0u; c0 < p.cols; c0 += CH) {
+        uint w = min(CH, p.cols - c0);
+        for (uint i = tid; i < n_exp * CH; i += 256u) {
+            uint e = i / CH;
+            uint k = i - e * CH;
+            hs[i] = k < w ? p.hh.v[e * p.cols + c0 + k] : 0.0;
+        }
+        barrier();
+        if (row < p.rows) {
+            uint nsub = w / 32u;
+            uint total = nsub * n_exp;
+            for (uint f = lt; f < total; f += LANES) {
+                uint e = f / nsub;
+                uint j = f - e * nsub;
+                uint tb = e * 8u;
+                U32 dw = U32(uvec2(p.tab.v[tb + 4u], p.tab.v[tb + 5u]));
+                uint k0 = c0 + j * 32u;
+                uint hb = e * CH + j * 32u;
+                float s = 0.0;
+                if (p.kind == 3u && (p.cols & 255u) == 0u) {
+                    s = q4k_sub_hs(dw, row, p.cols, k0 >> 5, hb);
+                } else {
+                    for (uint part = 0u; part < 4u; part++) {
+                        dec8x(dw, p.grid, p.kind, p.cols, row, k0, part, v);
+                        for (uint q = 0u; q < 8u; q++) s += v[q] * hs[hb + part * 8u + q];
+                    }
+                }
+                acc += uintBitsToFloat(p.tab.v[tb + 7u]) * s;
+            }
+        }
+        barrier();
+    }
+    red[tid] = acc;
+    barrier();
+    if (lt == 0u && row < p.rows) {
+        float s = 0.0;
+        for (uint i = 0u; i < LANES; i++) s += red[lr * LANES + i];
+        if (p.oai == 1u) {
+            for (uint e = 0u; e < n_exp; e++) {
+                uint tb = e * 8u;
+                uint bb = (p.lne + p.tab.v[tb + 6u]) * (2u * p.cols + p.rows);
+                s += uintBitsToFloat(p.tab.v[tb + 7u]) * p.eb.v[bb + 2u * p.cols + row];
+            }
+        }
+        p.y.v[row] = s;
+    }
+}

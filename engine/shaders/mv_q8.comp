@@ -1,0 +1,58 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    U32 qs;
+    F32 sc;
+    F32 x;
+    F32 y;
+    uint cols;
+    uint first_row;
+    uint accumulate;
+    float alpha;
+} p;
+
+shared float red[64];
+
+float wg_sum(float v) {
+    v = subgroupAdd(v);
+    if (gl_NumSubgroups == 1) return v;
+    if (subgroupElect()) red[gl_SubgroupID] = v;
+    barrier();
+    float t = 0.0;
+    for (uint i = 0; i < gl_NumSubgroups; i++) t += red[i];
+    return t;
+}
+
+void main() {
+    uint row = gl_WorkGroupID.x + p.first_row;
+    uint nb = p.cols / 32;
+    uint wpr = p.cols / 4;
+    float acc = 0.0;
+    for (uint b = gl_LocalInvocationID.x; b < nb; b += 64) {
+        uint base = row * wpr + b * 8;
+        uint xb = b * 32;
+        float s = 0.0;
+        for (uint k = 0; k < 8; k++) {
+            uint w = p.qs.v[base + k];
+            uint xi = xb + k * 4;
+            s += float(int(w << 24) >> 24) * p.x.v[xi]
+               + float(int(w << 16) >> 24) * p.x.v[xi + 1]
+               + float(int(w << 8) >> 24) * p.x.v[xi + 2]
+               + float(int(w) >> 24) * p.x.v[xi + 3];
+        }
+        acc += p.sc.v[row * nb + b] * s;
+    }
+    float t = wg_sum(acc);
+    if (gl_LocalInvocationID.x == 0) {
+        uint o = gl_WorkGroupID.x;
+        p.y.v[o] = (p.accumulate != 0 ? p.y.v[o] : 0.0) + p.alpha * t;
+    }
+}

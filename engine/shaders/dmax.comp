@@ -1,0 +1,51 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 x;
+    U32 dst;
+    uint cols;
+} p;
+
+shared float bv[64];
+shared uint bi[64];
+
+void main() {
+    uint row = gl_WorkGroupID.x;
+    uint base = row * p.cols;
+    float best = -3.0e38;
+    uint idx = 0u;
+    for (uint i = gl_LocalInvocationID.x; i < p.cols; i += 256u) {
+        float v = p.x.v[base + i];
+        if (v > best) {
+            best = v;
+            idx = i;
+        }
+    }
+    float m = subgroupMax(best);
+    uint cand = best == m ? idx : 0xFFFFFFFFu;
+    uint mi = subgroupMin(cand);
+    if (subgroupElect()) {
+        bv[gl_SubgroupID] = m;
+        bi[gl_SubgroupID] = mi;
+    }
+    barrier();
+    if (gl_LocalInvocationID.x == 0u) {
+        float b = -3.0e38;
+        uint k = 0u;
+        for (uint i = 0u; i < gl_NumSubgroups; i++) {
+            if (bv[i] > b || (bv[i] == b && bi[i] < k)) {
+                b = bv[i];
+                k = bi[i];
+            }
+        }
+        p.dst.v[row] = k;
+    }
+}

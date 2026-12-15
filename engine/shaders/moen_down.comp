@@ -1,0 +1,65 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 64) in;
+
+#include "tile.glsl"
+
+layout(push_constant) uniform P {
+    U32 tab;
+    F32 hh;
+    F32 o;
+    F32 pw;
+    uint cols;
+    uint rows;
+    U32 grid;
+    uint kind;
+    F32 eb;
+    uint oai;
+    uint lne;
+} p;
+
+shared float red[4 * 8 * 16];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint lr = tid >> 4;
+    uint j = tid & 15u;
+    uint r = gl_WorkGroupID.x * 4u + lr;
+    uint tb = gl_WorkGroupID.y * 8u;
+    U32 dw = U32(uvec2(p.tab.v[tb + 4u], p.tab.v[tb + 5u]));
+    uint ps = p.tab.v[tb + 6u];
+    uint pc = min(p.tab.v[tb + 7u] & 0xFFFFu, 8u);
+    uint ex = p.tab.v[tb + 7u] >> 16;
+    uint bb = (p.lne + ex) * (2u * p.cols + p.rows) + 2u * p.cols;
+    float acc[8];
+    for (uint t = 0u; t < 8u; t++) acc[t] = 0.0;
+    float v[8];
+    uint nsub = p.cols / 32u;
+    if (r < p.rows) {
+        for (uint jj = j; jj < nsub; jj += 16u) {
+            uint k0 = jj * 32u;
+            for (uint part = 0u; part < 4u; part++) {
+                dec8x(dw, p.grid, p.kind, p.cols, r, k0, part, v);
+                uint xo = k0 + part * 8u;
+                for (uint t = 0u; t < pc; t++) {
+                    uint xb = (ps + t) * p.cols + xo;
+                    float s = 0.0;
+                    for (uint e = 0u; e < 8u; e++) s += v[e] * p.hh.v[xb + e];
+                    acc[t] += s;
+                }
+            }
+        }
+    }
+    for (uint t = 0u; t < 8u; t++) red[(lr * 8u + t) * 16u + j] = acc[t];
+    barrier();
+    if (j < pc && r < p.rows) {
+        uint t = j;
+        float s = 0.0;
+        for (uint i = 0u; i < 16u; i++) s += red[(lr * 8u + t) * 16u + i];
+        uint pi = ps + t;
+        p.o.v[pi * p.rows + r] = p.pw.v[pi] * (s + (p.oai == 1u ? p.eb.v[bb + r] : 0.0));
+    }
+}

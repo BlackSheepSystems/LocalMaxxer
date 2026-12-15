@@ -1,0 +1,86 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+#include "tile.glsl"
+
+layout(push_constant) uniform P {
+    U32 tab;
+    F32 x;
+    U32 pairs;
+    F32 hh;
+    uint cols;
+    uint rows;
+    U32 grid;
+    uint kind;
+    F32 eb;
+    uint oai;
+    uint lne;
+} p;
+
+shared float red[2 * 8 * 8];
+
+void main() {
+    uint r = gl_WorkGroupID.x;
+    uint tb = gl_WorkGroupID.y * 8u;
+    U32 gw = U32(uvec2(p.tab.v[tb], p.tab.v[tb + 1u]));
+    U32 uw = U32(uvec2(p.tab.v[tb + 2u], p.tab.v[tb + 3u]));
+    uint ps = p.tab.v[tb + 6u];
+    uint pc = min(p.tab.v[tb + 7u] & 0xFFFFu, 8u);
+    uint ex = p.tab.v[tb + 7u] >> 16;
+    uint bb = (p.lne + ex) * (2u * p.rows + p.cols);
+    float ag[8];
+    float au[8];
+    for (uint t = 0u; t < 8u; t++) {
+        ag[t] = 0.0;
+        au[t] = 0.0;
+    }
+    uint xrow[8];
+    for (uint t = 0u; t < 8u; t++) xrow[t] = t < pc ? p.pairs.v[ps + t] * p.cols : 0u;
+    float vg[8];
+    float vu[8];
+    uint nsub = p.cols / 32u;
+    for (uint j = gl_LocalInvocationID.x; j < nsub; j += 64u) {
+        uint k0 = j * 32u;
+        for (uint part = 0u; part < 4u; part++) {
+            dec8x(gw, p.grid, p.kind, p.cols, r, k0, part, vg);
+            dec8x(uw, p.grid, p.kind, p.cols, r, k0, part, vu);
+            uint xo = k0 + part * 8u;
+            for (uint t = 0u; t < pc; t++) {
+                float sg = 0.0;
+                float su = 0.0;
+                for (uint e = 0u; e < 8u; e++) {
+                    float xv = p.x.v[xrow[t] + xo + e];
+                    sg += vg[e] * xv;
+                    su += vu[e] * xv;
+                }
+                ag[t] += sg;
+                au[t] += su;
+            }
+        }
+    }
+    for (uint t = 0u; t < pc; t++) {
+        float g = subgroupAdd(ag[t]);
+        float u = subgroupAdd(au[t]);
+        if (subgroupElect()) {
+            red[t * 8u + gl_SubgroupID] = g;
+            red[64u + t * 8u + gl_SubgroupID] = u;
+        }
+    }
+    barrier();
+    if (gl_LocalInvocationID.x < pc) {
+        uint t = gl_LocalInvocationID.x;
+        float g = 0.0;
+        float u = 0.0;
+        for (uint i = 0u; i < gl_NumSubgroups; i++) {
+            g += red[t * 8u + i];
+            u += red[64u + t * 8u + i];
+        }
+        p.hh.v[(ps + t) * p.rows + r] = p.oai == 1u ? oai_act(g + p.eb.v[bb + r], u + p.eb.v[bb + p.rows + r]) : p.oai == 2u ? gelu_t(g) * u : g / (1.0 + exp(-g)) * u;
+    }
+}

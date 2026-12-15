@@ -1,0 +1,78 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    U32 w;
+    F32 unused;
+    F32 x;
+    F32 y;
+    uint cols;
+    uint first_row;
+    uint accumulate;
+    float alpha;
+} p;
+
+shared float red[64];
+
+float wg_sum(float v) {
+    v = subgroupAdd(v);
+    if (gl_NumSubgroups == 1) return v;
+    if (subgroupElect()) red[gl_SubgroupID] = v;
+    barrier();
+    float t = 0.0;
+    for (uint i = 0; i < gl_NumSubgroups; i++) t += red[i];
+    return t;
+}
+
+uint byte_at(uint base, uint b) {
+    return (p.w.v[base + b / 4u] >> (8u * (b % 4u))) & 0xFFu;
+}
+
+void main() {
+    uint row = gl_WorkGroupID.x + p.first_row;
+    uint nsb = p.cols / 256u;
+    uint words_per_row = nsb * 36u;
+    uint nsub = p.cols / 32u;
+    float acc = 0.0;
+    for (uint j = gl_LocalInvocationID.x; j < nsub; j += 64) {
+        uint sb = j / 8u;
+        uint s = j % 8u;
+        uint base = row * words_per_row + sb * 36u;
+        vec2 dm = unpackHalf2x16(p.w.v[base]);
+        uint sc;
+        uint mn;
+        if (s < 4u) {
+            sc = byte_at(base + 1u, s) & 63u;
+            mn = byte_at(base + 1u, s + 4u) & 63u;
+        } else {
+            sc = (byte_at(base + 1u, s + 4u) & 0xFu) | ((byte_at(base + 1u, s - 4u) >> 6u) << 4u);
+            mn = (byte_at(base + 1u, s + 4u) >> 4u) | ((byte_at(base + 1u, s) >> 6u) << 4u);
+        }
+        uint qbase = base + 4u + 8u * (s / 2u);
+        uint shift = 4u * (s % 2u);
+        uint xb = j * 32u;
+        float sum = 0.0;
+        float xs = 0.0;
+        for (uint k = 0; k < 8u; k++) {
+            uint w = p.w.v[qbase + k] >> shift;
+            for (uint e = 0; e < 4u; e++) {
+                float xv = p.x.v[xb + 4u * k + e];
+                sum += float((w >> (8u * e)) & 0xFu) * xv;
+                xs += xv;
+            }
+        }
+        acc += dm.x * float(sc) * sum - dm.y * float(mn) * xs;
+    }
+    float t = wg_sum(acc);
+    if (gl_LocalInvocationID.x == 0) {
+        uint o = gl_WorkGroupID.x;
+        p.y.v[o] = (p.accumulate != 0 ? p.y.v[o] : 0.0) + p.alpha * t;
+    }
+}

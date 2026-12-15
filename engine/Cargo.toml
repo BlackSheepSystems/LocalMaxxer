@@ -1,0 +1,16 @@
+[package]
+name = "lmx-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+authors = ["LocalMaxxer contributors"]
+description = "LocalMaxxer inference engine (Phase 0: hardware probe, benchmarks, IPC, simulated stream)"
+
+[dependencies]
+ash = { version = "=0.38.0", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false

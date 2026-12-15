@@ -1,0 +1,66 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_clustered : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    U32 w;
+    F32 unused;
+    F32 x;
+    F32 y;
+    uint cols;
+    uint first_row;
+    uint accumulate;
+    float alpha;
+    uint rows;
+} p;
+
+uint byte_at(uint base, uint b) {
+    return (p.w.v[base + (b >> 2)] >> (8u * (b & 3u))) & 0xFFu;
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint lr = gl_WorkGroupID.x * 8u + (lane >> 3);
+    uint part = lane & 7u;
+    uint nsub = p.cols / 32u;
+    uint wpr = (p.cols / 256u) * 36u;
+    float acc = 0.0;
+    if (lr < p.rows) {
+        uint row = lr + p.first_row;
+        for (uint j = part; j < nsub; j += 8u) {
+            uint s = j & 7u;
+            uint base = row * wpr + (j >> 3) * 36u;
+            vec2 dm = unpackHalf2x16(p.w.v[base]);
+            uint sc;
+            uint mn;
+            if (s < 4u) {
+                sc = byte_at(base + 1u, s) & 63u;
+                mn = byte_at(base + 1u, s + 4u) & 63u;
+            } else {
+                sc = (byte_at(base + 1u, s + 4u) & 0xFu) | ((byte_at(base + 1u, s - 4u) >> 6u) << 4u);
+                mn = (byte_at(base + 1u, s + 4u) >> 4u) | ((byte_at(base + 1u, s) >> 6u) << 4u);
+            }
+            uint qb = base + 4u + 8u * (s >> 1);
+            uint shift = 4u * (s & 1u);
+            uint xb = j * 32u;
+            float sum = 0.0;
+            float xs = 0.0;
+            for (uint k = 0u; k < 8u; k++) {
+                uint w = p.w.v[qb + k] >> shift;
+                for (uint e = 0u; e < 4u; e++) {
+                    float xv = p.x.v[xb + 4u * k + e];
+                    sum += float((w >> (8u * e)) & 0xFu) * xv;
+                    xs += xv;
+                }
+            }
+            acc += dm.x * float(sc) * sum - dm.y * float(mn) * xs;
+        }
+    }
+    float t = subgroupClusteredAdd(acc, 8u);
+    if (part == 0u && lr < p.rows) p.y.v[lr] = (p.accumulate != 0u ? p.y.v[lr] : 0.0) + p.alpha * t;
+}

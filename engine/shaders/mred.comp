@@ -1,0 +1,22 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 part;
+    F32 y;
+    uint count;
+    uint splits;
+    uint part_stride;
+} p;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= p.count) return;
+    float s = 0.0;
+    for (uint k = 0u; k < p.splits; k++) s += p.part.v[k * p.part_stride + i];
+    p.y.v[i] = s;
+}

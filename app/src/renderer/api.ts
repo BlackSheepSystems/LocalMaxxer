@@ -1,0 +1,281 @@
+export interface HubHit {
+  repo: string;
+  downloads: number;
+  likes: number;
+  updated: string;
+}
+
+export interface HubRepo {
+  repo: string;
+  model: string;
+  error?: string;
+  probe: { arch: string; name: string; experts: number; used: number; layers: number; context: number; moe: boolean; runs: boolean } | null;
+  variants: { id: string; label: string; note: string; bytes: number; parts: number; status: string }[];
+}
+
+export interface LockState {
+  enabled: boolean;
+  unlocked: boolean;
+  fails: number;
+  max: number;
+}
+
+export type UnlockResult = { ok: true; data: Record<string, unknown> } | { ok: false; left: number; wipe: boolean };
+
+export interface LmxBridge {
+  platform: string;
+  demo: boolean;
+  onboard: boolean;
+  send(msg: object): Promise<boolean>;
+  onEvent(cb: (msg: any) => void): () => void;
+  setIcon(dataUrl: string): Promise<boolean>;
+  status(): Promise<{ running: boolean; error: string | null } | null>;
+  downloads(): Promise<{ dir: string; items: DlState[] } | null>;
+  download(action: 'start' | 'pause' | 'remove', model: string, variant: string): Promise<boolean>;
+  chooseModelsDir(): Promise<{ dir: string; error: string | null } | null>;
+  reveal(model: string, variant: string): Promise<boolean>;
+  setTheme(theme: string): Promise<boolean>;
+  copy(text: string): Promise<boolean>;
+  agentSettings(patch?: Partial<AgentSettings>): Promise<AgentSettings | null>;
+  chooseWorkspace(): Promise<string | null>;
+  perf(patch?: { maxSpeed?: boolean }): Promise<{ maxSpeed: boolean } | null>;
+  showAgentBrowser(): Promise<boolean>;
+  keepAwake(on: boolean): Promise<boolean>;
+  hubSearch(q: string): Promise<{ hits?: HubHit[]; error?: string } | null>;
+  modelRepos(model: string): Promise<{ repos: string[]; error?: string } | null>;
+  hubRepo(repo: string, model?: string): Promise<HubRepo | null>;
+  hubAdd(repo: string, variant: string, model?: string): Promise<{ ok: boolean; model?: string; error?: string }>;
+  lockState(): Promise<LockState | null>;
+  unlock(pin: string): Promise<UnlockResult>;
+  lockEnable(pin: string, data: Record<string, unknown>, plain: Record<string, string>): Promise<boolean>;
+  lsRestore(): Promise<Record<string, string> | null>;
+  lockDisable(pin: string): Promise<UnlockResult>;
+  vaultSave(data: Record<string, unknown>): Promise<boolean>;
+  lockNow(): Promise<boolean>;
+  panic(): Promise<string[] | null>;
+  browserBounds(r: { x: number; y: number; width: number; height: number } | null): Promise<boolean>;
+  browserNav(action: string, arg?: number | string): Promise<unknown>;
+  showItem(p: string): Promise<boolean>;
+  pickFiles(): Promise<Attachment[]>;
+  updateCheck(): Promise<UpdateInfo | null>;
+  updateInstall(): Promise<string | null>;
+  readFiles(paths: string[]): Promise<Attachment[]>;
+  filePath(f: File): string;
+  blobPut(id: string, data: string): Promise<boolean>;
+  blobGet(id: string): Promise<string | null>;
+  blobDrop(ids: string[]): Promise<boolean>;
+}
+
+export interface AgentSettings {
+  browser: 'hidden' | 'visible';
+  search: 'duckduckgo' | 'bing' | 'brave';
+  workspace: string;
+}
+
+export type DlStatus = 'missing' | 'downloading' | 'checking' | 'verifying' | 'paused' | 'done' | 'error';
+
+export interface DlState {
+  model: string;
+  variant: string;
+  label: string;
+  note: string;
+  status: DlStatus;
+  done: number;
+  total: number;
+  speed: number;
+  error: string | null;
+  dir: string;
+}
+
+declare global {
+  interface Window {
+    lmx: LmxBridge;
+  }
+}
+
+export interface Gpu {
+  index: number;
+  name: string;
+  vendor: string;
+  discrete: boolean;
+  vram_gb: number;
+  usable_vram_gb: number;
+  vulkan: string;
+  driver: string;
+  resizable_bar: boolean;
+  int8_dot_accel: boolean;
+  coop_matrix_usable: boolean;
+  kernel_path: string;
+  backend: string;
+}
+
+export interface HwReport {
+  cpu: {
+    brand: string;
+    physical_cores: number;
+    logical_processors: number;
+    perf_cores: number;
+    efficiency_cores: number;
+    l3_mb: number;
+    kernel_path: string;
+    isa: Record<string, boolean>;
+  };
+  ram: {
+    total_gb: number;
+    installed_gb?: number;
+    available_gb: number;
+    type: string;
+    speed_mts: number;
+    sticks: number;
+    mismatched_sticks: boolean;
+  };
+  gpus: Gpu[];
+  primary_gpu: number | null;
+  gpu_error: string | null;
+}
+
+export interface Bench {
+  ram: { read_gbs: number; read_gbs_1t: number; threads: number };
+  gpu: { vram_bw_gbs: number; h2d_gbs: number; d2h_gbs: number; h2d_queue: string } | null;
+  gpu_error: string | null;
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string | null;
+  newer: boolean;
+  notes: string;
+  asset: { name: string; url: string; size: number } | null;
+  configured: boolean;
+  installable: boolean;
+  error?: string;
+}
+
+export interface Attachment {
+  name: string;
+  path: string;
+  kind: 'text' | 'doc' | 'image' | 'other';
+  size: number;
+  text?: string;
+  truncated?: boolean;
+  data?: string;
+  error?: string;
+}
+
+export interface ModelPlan {
+  pack: string;
+  pack_label: string;
+  mode: string;
+  tok_s_low: number;
+  tok_s_high: number;
+  tok_s_ceiling: number;
+  hit_rate: number;
+  experts_resident: number;
+  residency: number;
+  vram_cache_gb: number;
+  vram_needed_gb: number;
+  ram_needed_gb: number;
+  download_gb: number;
+  prefill_8k_s: number;
+}
+
+export interface ModelRec {
+  id: string;
+  name: string;
+  short?: string;
+  turbo?: boolean;
+  runs?: boolean;
+  arch?: string;
+  vision?: boolean;
+  tools?: boolean;
+  maker: string;
+  released: string;
+  license: string;
+  context: string;
+  blurb: string;
+  aa_index: number | null;
+  available_in: string;
+  fits: boolean;
+  best: boolean;
+  fastest: boolean;
+  plan?: ModelPlan;
+  context_max?: number;
+  context_max_model?: number;
+  kv_kb_per_token?: number;
+  variants?: { id: string; label: string; download_gb: number; fits: boolean; tok_s: number | null }[];
+}
+
+export interface Plan {
+  tier: { gpu_class: string; headline: string; primary_target: boolean };
+  budget: {
+    cpu_only: boolean;
+    usable_vram_gb: number;
+    ram_total_gb: number;
+    ram_budget_gb: number;
+    gpu_bw_gbs: number;
+    ram_bw_gbs: number;
+    pcie_gbs: number;
+    measured: boolean;
+  };
+  warnings: { level: string; title: string; text: string }[];
+  models: ModelRec[];
+  estimate_note: string;
+}
+
+type Listener = (m: any) => void;
+const listeners = new Set<Listener>();
+let seq = 0;
+
+export function initEvents(): void {
+  window.lmx.onEvent((m) => listeners.forEach((l) => l(m)));
+}
+
+export function on(cb: Listener): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
+export function newId(prefix = 'r'): string {
+  seq += 1;
+  return `${prefix}${Date.now().toString(36)}${seq.toString(36)}`;
+}
+
+export function send(msg: object): Promise<boolean> {
+  return window.lmx.send(msg);
+}
+
+export function request<T = any>(
+  msg: { type: string; [k: string]: unknown },
+  doneTypes: string[],
+  onProgress?: (m: any) => void,
+  timeoutMs = 120_000,
+): Promise<T> {
+  const id = newId();
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error('The engine did not answer in time.'));
+    }, timeoutMs);
+    const off = on((m) => {
+      if (!m || m.id !== id) return;
+      if (m.type === 'error') {
+        clearTimeout(timer);
+        off();
+        reject(new Error(m.message));
+      } else if (doneTypes.includes(m.type)) {
+        clearTimeout(timer);
+        off();
+        resolve(m as T);
+      } else {
+        onProgress?.(m);
+      }
+    });
+    send({ ...msg, id }).then((ok) => {
+      if (!ok) {
+        clearTimeout(timer);
+        off();
+        reject(new Error('The engine is not running.'));
+      }
+    });
+  });
+}

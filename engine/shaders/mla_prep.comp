@@ -1,0 +1,73 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 kva;
+    F32 nw;
+    F32 rope;
+    U32 cache;
+    F32 q;
+    F32 qm;
+    uint kvr;
+    uint rd;
+    uint pos0;
+    uint n_head;
+    uint qh;
+    uint nope;
+    float eps;
+} p;
+
+shared float buf[1024];
+shared float red[64];
+
+void main() {
+    uint t = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    uint row = p.kvr + p.rd;
+    uint kb = t * row;
+    float ss = 0.0;
+    for (uint i = tid; i < p.kvr; i += 256u) {
+        float v = p.kva.v[kb + i];
+        buf[i] = v;
+        ss += v * v;
+    }
+    ss = subgroupAdd(ss);
+    if (subgroupElect()) red[gl_SubgroupID] = ss;
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0u; i < gl_NumSubgroups; i++) tot += red[i];
+    float r = inversesqrt(tot / float(p.kvr) + p.eps);
+    for (uint i = tid; i < p.kvr; i += 256u) buf[i] = buf[i] * r * p.nw.v[i];
+    uint half_d = p.rd / 2u;
+    uint rb = t * p.rd;
+    if (tid < half_d) {
+        float c = p.rope.v[rb + tid];
+        float s = p.rope.v[rb + half_d + tid];
+        float x1 = p.kva.v[kb + p.kvr + 2u * tid];
+        float x2 = p.kva.v[kb + p.kvr + 2u * tid + 1u];
+        buf[p.kvr + 2u * tid] = x1 * c - x2 * s;
+        buf[p.kvr + 2u * tid + 1u] = x2 * c + x1 * s;
+    }
+    barrier();
+    uint cw = (p.pos0 + t) * (row / 2u);
+    for (uint i = tid; i < row / 2u; i += 256u) p.cache.v[cw + i] = packHalf2x16(vec2(buf[2u * i], buf[2u * i + 1u]));
+    for (uint i = tid; i < p.n_head * half_d; i += 256u) {
+        uint h = i / half_d;
+        uint k = i - h * half_d;
+        float c = p.rope.v[rb + k];
+        float s = p.rope.v[rb + half_d + k];
+        uint qb = t * p.n_head * p.qh + h * p.qh + p.nope;
+        float x1 = p.q.v[qb + 2u * k];
+        float x2 = p.q.v[qb + 2u * k + 1u];
+        uint ob = (t * p.n_head + h) * row + p.kvr;
+        p.qm.v[ob + 2u * k] = x1 * c - x2 * s;
+        p.qm.v[ob + 2u * k + 1u] = x2 * c + x1 * s;
+    }
+}

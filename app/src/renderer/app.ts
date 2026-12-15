@@ -1,0 +1,121 @@
+import { Bench, HwReport, Plan, initEvents, on, send } from './api.js';
+import { demoHw, demoPlan, withBits } from './tiers.js';
+import { runMain } from './chat.js';
+import { initDownloads } from './downloads.js';
+import { h, icon, logo } from './dom.js';
+import { lockScreen, setupPin } from './lock.js';
+import { runOnboarding } from './onboarding.js';
+import { initTips } from './tips.js';
+import * as store from './store.js';
+import { applyTheme, effectiveTheme, onTheme, setThemePref } from './theme.js';
+
+function titlebar(): HTMLElement {
+  let loaded: string | null = null;
+  let variant: string | null = null;
+  let busy = false;
+  let offline = false;
+  const dot = h('span', { class: 'status-dot' });
+  const label = h('span', { class: 'tb-label' }, 'No model loaded');
+
+  const nameOf = (id: string | null) => {
+    const plan = store.load<Plan | null>('plan', null);
+    const m = plan?.models.find((x) => x.id === id);
+    return m?.short ?? m?.name ?? id ?? '';
+  };
+  const render = () => {
+    const on = !!loaded;
+    pill.classList.toggle('ok', on && !offline);
+    pill.classList.toggle('bad', offline);
+    pill.classList.toggle('busy', busy);
+    label.textContent = offline ? 'Engine offline' : busy ? 'Loading…' : on ? `${withBits(nameOf(loaded), variant)} loaded` : 'No model loaded';
+  };
+  on((m) => {
+    if (m.type === 'hello') offline = false;
+    if (m.type === 'engine_status') offline = !m.running;
+    if (m.type === 'model_state') {
+      loaded = m.loaded ? (m.model as string) : null;
+      variant = m.loaded ? ((m.variant as string | null) ?? null) : null;
+      busy = false;
+    }
+    if (m.type === 'load_start') busy = true;
+    if (m.type === 'error') busy = false;
+    render();
+  });
+  window.lmx.status().then((s) => {
+    if (s && !s.running && s.error) {
+      offline = true;
+      render();
+    }
+  });
+  const openMenu = () => window.dispatchEvent(new CustomEvent('lmx:model-menu', { detail: pill }));
+  const pill = h('div', {
+    class: 'status-pill', role: 'button', tabindex: '0', title: 'Load or offload a model',
+    onclick: openMenu,
+    onkeydown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openMenu();
+      }
+    },
+  }, dot, label, h('span', { class: 'tb-chev' }, icon('chevron', 12)));
+
+  const themeBtn = h('button', { class: 'tb-btn', type: 'button' }) as HTMLButtonElement;
+  const renderTheme = () => {
+    const t = effectiveTheme();
+    themeBtn.replaceChildren(icon(t === 'dark' ? 'sun' : 'moon', 16));
+    themeBtn.title = t === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
+  };
+  themeBtn.addEventListener('click', () => setThemePref(effectiveTheme() === 'dark' ? 'light' : 'dark'));
+  onTheme(renderTheme);
+  renderTheme();
+  render();
+  void send({ type: 'hello' });
+  return h('header', { class: 'titlebar' }, h('div', { class: 'brand' }, logo(20), h('span', { class: 'brand-name' }, 'Local', h('b', null, 'Maxxer'))), h('div', { class: 'tb-spacer' }), pill, themeBtn);
+}
+document.documentElement.classList.add(`os-${window.lmx.platform === 'darwin' ? 'mac' : window.lmx.platform === 'win32' ? 'win' : 'linux'}`);
+
+function setWindowIcon(): void {
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const g = c.getContext('2d');
+    if (!g) return;
+    g.drawImage(img, 0, 0, 256, 256);
+    void window.lmx.setIcon(c.toDataURL('image/png'));
+  };
+  img.src = 'logo.svg';
+}
+
+async function boot(): Promise<void> {
+  const restore = await window.lmx.lsRestore();
+  if (restore) store.restorePlain(restore);
+  applyTheme();
+  initTips();
+  initEvents();
+  const shell = document.getElementById('shell')!;
+  const root = h('div', { class: 'root' });
+  shell.append(titlebar(), root);
+  setWindowIcon();
+  const lock = await window.lmx.lockState();
+  if (lock?.enabled) store.useVault(await lockScreen(root, lock.max, lock.fails));
+  void initDownloads();
+
+  const start = (step: 'welcome' | 'scan') =>
+    runOnboarding(root, step, (r) => {
+      runMain(root, r, () => start('scan'));
+    });
+
+  const onboarded = store.load<boolean>('onboarded', false);
+  const hw = store.load<HwReport | null>('hw', null);
+  const plan = store.load<Plan | null>('plan', null);
+  const bench = store.load<Bench | null>('bench', null);
+  if (onboarded && hw && plan && !window.lmx.onboard) {
+    runMain(root, { hw: demoHw(hw), bench, plan: demoPlan(plan), modelId: store.load<string | null>('model', null) }, () => start('scan'));
+  } else {
+    start('welcome');
+  }
+}
+
+void boot();

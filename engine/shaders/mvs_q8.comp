@@ -1,0 +1,45 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_clustered : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    U32 qs;
+    F32 sc;
+    F32 x;
+    F32 y;
+    uint cols;
+    uint first_row;
+    uint accumulate;
+    float alpha;
+    uint rows;
+} p;
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint lr = gl_WorkGroupID.x * 8u + (lane >> 3);
+    uint part = lane & 7u;
+    uint nb = p.cols / 32u;
+    uint wpr = p.cols / 4u;
+    float acc = 0.0;
+    if (lr < p.rows) {
+        uint row = lr + p.first_row;
+        for (uint b = part; b < nb; b += 8u) {
+            uint base = row * wpr + b * 8u;
+            uint xb = b * 32u;
+            float s = 0.0;
+            for (uint k = 0u; k < 8u; k++) {
+                uint w = p.qs.v[base + k];
+                uint xi = xb + 4u * k;
+                s += float(int(w << 24) >> 24) * p.x.v[xi] + float(int(w << 16) >> 24) * p.x.v[xi + 1u] + float(int(w << 8) >> 24) * p.x.v[xi + 2u] + float(int(w) >> 24) * p.x.v[xi + 3u];
+            }
+            acc += p.sc.v[row * nb + b] * s;
+        }
+    }
+    float t = subgroupClusteredAdd(acc, 8u);
+    if (part == 0u && lr < p.rows) p.y.v[lr] = (p.accumulate != 0u ? p.y.v[lr] : 0.0) + p.alpha * t;
+}

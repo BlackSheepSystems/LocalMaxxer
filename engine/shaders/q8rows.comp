@@ -1,0 +1,45 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 x;
+    U32 q;
+    F32 d;
+    F32 s;
+    uint cols;
+    uint total;
+} p;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= p.total) return;
+    uint nb = p.cols / 32u;
+    uint r = i / nb;
+    uint b = i - r * nb;
+    uint base = r * p.cols + b * 32u;
+    float amax = 0.0;
+    float sum = 0.0;
+    for (uint k = 0u; k < 32u; k++) {
+        float v = p.x.v[base + k];
+        amax = max(amax, abs(v));
+        sum += v;
+    }
+    float dd = amax / 127.0;
+    float inv = dd > 0.0 ? 1.0 / dd : 0.0;
+    uint qb = r * (p.cols / 4u) + b * 8u;
+    for (uint w = 0u; w < 8u; w++) {
+        uint word = 0u;
+        for (uint e = 0u; e < 4u; e++) {
+            int q = clamp(int(round(p.x.v[base + 4u * w + e] * inv)), -127, 127);
+            word |= (uint(q) & 0xFFu) << (8u * e);
+        }
+        p.q.v[qb + w] = word;
+    }
+    p.d.v[i] = dd;
+    p.s.v[i] = sum;
+}

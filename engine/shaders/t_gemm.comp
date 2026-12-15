@@ -1,0 +1,89 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 a;
+    F32 b;
+    F32 c;
+    uint m;
+    uint n;
+    uint k;
+    uint ars;
+    uint acs;
+    uint brs;
+    uint bcs;
+    uint ldc;
+    float alpha;
+    float beta;
+} p;
+
+const uint TM = 64u;
+const uint TN = 64u;
+const uint TK = 16u;
+
+shared float As[TK][TM + 4u];
+shared float Bs[TK][TN + 4u];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint i0 = gl_WorkGroupID.y * TM;
+    uint j0 = gl_WorkGroupID.x * TN;
+    uint ty = tid / 16u;
+    uint tx = tid % 16u;
+    float acc[4][4];
+    for (uint r = 0u; r < 4u; r++) {
+        for (uint c = 0u; c < 4u; c++) acc[r][c] = 0.0;
+    }
+    for (uint k0 = 0u; k0 < p.k; k0 += TK) {
+        for (uint u = 0u; u < 4u; u++) {
+            uint e = tid + u * 256u;
+            uint r;
+            uint kk;
+            if (p.acs == 1u) {
+                r = e / TK;
+                kk = e % TK;
+            } else {
+                r = e % TM;
+                kk = e / TM;
+            }
+            uint gi = i0 + r;
+            uint gk = k0 + kk;
+            As[kk][r] = (gi < p.m && gk < p.k) ? p.a.v[gi * p.ars + gk * p.acs] : 0.0;
+            uint cc;
+            if (p.bcs == 1u) {
+                kk = e / TN;
+                cc = e % TN;
+            } else {
+                kk = e % TK;
+                cc = e / TK;
+            }
+            uint gj = j0 + cc;
+            gk = k0 + kk;
+            Bs[kk][cc] = (gj < p.n && gk < p.k) ? p.b.v[gk * p.brs + gj * p.bcs] : 0.0;
+        }
+        barrier();
+        for (uint kk = 0u; kk < TK; kk++) {
+            vec4 av = vec4(As[kk][ty * 4u], As[kk][ty * 4u + 1u], As[kk][ty * 4u + 2u], As[kk][ty * 4u + 3u]);
+            vec4 bv = vec4(Bs[kk][tx * 4u], Bs[kk][tx * 4u + 1u], Bs[kk][tx * 4u + 2u], Bs[kk][tx * 4u + 3u]);
+            for (uint r = 0u; r < 4u; r++) {
+                for (uint c = 0u; c < 4u; c++) acc[r][c] += av[r] * bv[c];
+            }
+        }
+        barrier();
+    }
+    for (uint r = 0u; r < 4u; r++) {
+        uint gi = i0 + ty * 4u + r;
+        if (gi >= p.m) continue;
+        for (uint c = 0u; c < 4u; c++) {
+            uint gj = j0 + tx * 4u + c;
+            if (gj >= p.n) continue;
+            uint o = gi * p.ldc + gj;
+            float prev = p.beta != 0.0 ? p.beta * p.c.v[o] : 0.0;
+            p.c.v[o] = prev + p.alpha * acc[r][c];
+        }
+    }
+}

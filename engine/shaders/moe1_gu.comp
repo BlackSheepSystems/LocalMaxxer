@@ -1,0 +1,68 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+#include "tile.glsl"
+
+layout(push_constant) uniform P {
+    U32 tab;
+    F32 x;
+    F32 hh;
+    U32 cnt;
+    uint cols;
+    uint rows;
+    uint dyn;
+    U32 grid;
+    uint kind;
+    F32 eb;
+    uint oai;
+    uint lne;
+} p;
+
+shared float red[16];
+
+void main() {
+    uint r = gl_WorkGroupID.x;
+    uint e = gl_WorkGroupID.y;
+    if (p.dyn != 0u && e >= p.cnt.v[0]) return;
+    uint tb = e * 8u;
+    U32 gw = U32(uvec2(p.tab.v[tb], p.tab.v[tb + 1u]));
+    U32 uw = U32(uvec2(p.tab.v[tb + 2u], p.tab.v[tb + 3u]));
+    uint nsub = p.cols / 32u;
+    float g = 0.0;
+    float u = 0.0;
+    for (uint j = gl_LocalInvocationID.x; j < nsub; j += 64u) {
+        g += xsub(p.kind, gw, p.grid, r, p.cols, j, p.x, 0u);
+        u += xsub(p.kind, uw, p.grid, r, p.cols, j, p.x, 0u);
+    }
+    g = subgroupAdd(g);
+    u = subgroupAdd(u);
+    if (gl_NumSubgroups > 1) {
+        if (subgroupElect()) {
+            red[gl_SubgroupID] = g;
+            red[8u + gl_SubgroupID] = u;
+        }
+        barrier();
+        g = 0.0;
+        u = 0.0;
+        for (uint i = 0; i < gl_NumSubgroups; i++) {
+            g += red[i];
+            u += red[8u + i];
+        }
+    }
+    if (gl_LocalInvocationID.x == 0u) {
+        if (p.oai == 2u) {
+            p.hh.v[e * p.rows + r] = gelu_t(g) * u;
+        } else if (p.oai != 0u) {
+            uint bb = (p.lne + p.tab.v[tb + 6u]) * (2u * p.rows + p.cols);
+            p.hh.v[e * p.rows + r] = oai_act(g + p.eb.v[bb + r], u + p.eb.v[bb + p.rows + r]);
+        } else {
+            p.hh.v[e * p.rows + r] = g / (1.0 + exp(-g)) * u;
+        }
+    }
+}

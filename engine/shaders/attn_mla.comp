@@ -1,0 +1,87 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 qm;
+    U32 cache;
+    F32 ctx;
+    uint kvr;
+    uint rd;
+    uint pos0;
+    uint n_head;
+    float scale;
+} p;
+
+const uint TK = 64u;
+
+shared float qs[1024];
+shared float ps[TK];
+shared float stat[2];
+
+void main() {
+    uint t = gl_WorkGroupID.x / p.n_head;
+    uint h = gl_WorkGroupID.x - t * p.n_head;
+    uint tid = gl_LocalInvocationID.x;
+    uint row = p.kvr + p.rd;
+    uint hw = row / 2u;
+    uint qb = (t * p.n_head + h) * row;
+    for (uint i = tid; i < row; i += 256u) qs[i] = p.qm.v[qb + i];
+    if (tid == 0u) {
+        stat[0] = -3.0e38;
+        stat[1] = 0.0;
+    }
+    barrier();
+    uint nk = p.pos0 + t + 1u;
+    float a0 = 0.0;
+    float a1 = 0.0;
+    uint d0 = 2u * tid;
+    for (uint j0 = 0u; j0 < nk; j0 += TK) {
+        uint cnt = min(TK, nk - j0);
+        if (tid < cnt) {
+            uint kw = (j0 + tid) * hw;
+            float s = 0.0;
+            for (uint i = 0u; i < hw; i++) {
+                vec2 k = unpackHalf2x16(p.cache.v[kw + i]);
+                s += qs[2u * i] * k.x + qs[2u * i + 1u] * k.y;
+            }
+            ps[tid] = s * p.scale;
+        }
+        barrier();
+        if (tid == 0u) {
+            float mx = stat[0];
+            for (uint k = 0u; k < cnt; k++) mx = max(mx, ps[k]);
+            float alpha = exp(stat[0] - mx);
+            float l = stat[1] * alpha;
+            for (uint k = 0u; k < cnt; k++) {
+                float e = exp(ps[k] - mx);
+                ps[k] = e;
+                l += e;
+            }
+            stat[0] = mx;
+            stat[1] = l;
+            qs[1023] = alpha;
+        }
+        barrier();
+        float alpha = qs[1023];
+        a0 *= alpha;
+        a1 *= alpha;
+        if (d0 < p.kvr) {
+            for (uint k = 0u; k < cnt; k++) {
+                vec2 v = unpackHalf2x16(p.cache.v[(j0 + k) * hw + tid]);
+                a0 += ps[k] * v.x;
+                a1 += ps[k] * v.y;
+            }
+        }
+        barrier();
+    }
+    if (d0 < p.kvr) {
+        uint ob = (t * p.n_head + h) * p.kvr;
+        p.ctx.v[ob + d0] = a0 / stat[1];
+        p.ctx.v[ob + d0 + 1u] = a1 / stat[1];
+    }
+}

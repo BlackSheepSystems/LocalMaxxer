@@ -1,0 +1,86 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 256) in;
+
+#include "tile.glsl"
+
+layout(push_constant) uniform P {
+    U32 tab;
+    F32 hh;
+    F32 o;
+    F32 pw;
+    uint cols;
+    uint rows;
+    U32 grid;
+    uint kind;
+    F32 eb;
+    uint oai;
+    uint lne;
+} p;
+
+shared float ws[2048];
+shared float xs[2048];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint tb = gl_WorkGroupID.y * 8u;
+    U32 dw = U32(uvec2(p.tab.v[tb + 4u], p.tab.v[tb + 5u]));
+    uint ps = p.tab.v[tb + 6u];
+    uint pc = p.tab.v[tb + 7u] & 0xFFFFu;
+    uint ex = p.tab.v[tb + 7u] >> 16;
+    uint bb = (p.lne + ex) * (2u * p.cols + p.rows) + 2u * p.cols;
+    uint r0 = gl_WorkGroupID.x * 64u;
+    uint lr = tid >> 2;
+    uint part = tid & 3u;
+    uint tr = tid & 15u;
+    uint tt = tid >> 4;
+    uint wrow = r0 + lr;
+    bool has_x = lr < pc;
+    float acc[16];
+    for (uint i = 0u; i < 16u; i++) acc[i] = 0.0;
+    float v[8];
+    for (uint k0 = 0u; k0 < p.cols; k0 += 32u) {
+        if (wrow < p.rows) {
+            dec8x(dw, p.grid, p.kind, p.cols, wrow, k0, part, v);
+        } else {
+            for (uint e = 0u; e < 8u; e++) v[e] = 0.0;
+        }
+        for (uint e = 0u; e < 8u; e++) ws[(part * 8u + e) * 64u + lr] = v[e];
+        if (has_x) {
+            uint xb = (ps + lr) * p.cols + k0 + part * 8u;
+            for (uint e = 0u; e < 8u; e++) xs[(part * 8u + e) * 64u + lr] = p.hh.v[xb + e];
+        } else {
+            for (uint e = 0u; e < 8u; e++) xs[(part * 8u + e) * 64u + lr] = 0.0;
+        }
+        barrier();
+        for (uint k = 0u; k < 32u; k++) {
+            uint kb = k * 64u;
+            float a0 = ws[kb + tr];
+            float a1 = ws[kb + tr + 16u];
+            float a2 = ws[kb + tr + 32u];
+            float a3 = ws[kb + tr + 48u];
+            float b0 = xs[kb + tt];
+            float b1 = xs[kb + tt + 16u];
+            float b2 = xs[kb + tt + 32u];
+            float b3 = xs[kb + tt + 48u];
+            acc[0] += a0 * b0; acc[1] += a0 * b1; acc[2] += a0 * b2; acc[3] += a0 * b3;
+            acc[4] += a1 * b0; acc[5] += a1 * b1; acc[6] += a1 * b2; acc[7] += a1 * b3;
+            acc[8] += a2 * b0; acc[9] += a2 * b1; acc[10] += a2 * b2; acc[11] += a2 * b3;
+            acc[12] += a3 * b0; acc[13] += a3 * b1; acc[14] += a3 * b2; acc[15] += a3 * b3;
+        }
+        barrier();
+    }
+    for (uint i = 0u; i < 4u; i++) {
+        uint row = r0 + tr + 16u * i;
+        if (row >= p.rows) continue;
+        for (uint j = 0u; j < 4u; j++) {
+            uint lt = tt + 16u * j;
+            if (lt >= pc) continue;
+            uint pi = ps + lt;
+            p.o.v[pi * p.rows + row] = p.pw.v[pi] * (acc[i * 4u + j] + (p.oai == 1u ? p.eb.v[bb + row] : 0.0));
+        }
+    }
+}

@@ -1,0 +1,35 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 x;
+    F32 out_;
+    uint n;
+    uint per;
+} p;
+
+shared float red[256];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint base = gl_WorkGroupID.x * 256u * p.per;
+    float s = 0.0;
+    for (uint u = 0u; u < p.per; u++) {
+        uint i = base + u * 256u + tid;
+        if (i < p.n) {
+            float v = p.x.v[i];
+            s += v * v;
+        }
+    }
+    red[tid] = s;
+    barrier();
+    for (uint st = 128u; st > 0u; st >>= 1) {
+        if (tid < st) red[tid] += red[tid + st];
+        barrier();
+    }
+    if (tid == 0u) p.out_.v[gl_WorkGroupID.x] = red[0];
+}

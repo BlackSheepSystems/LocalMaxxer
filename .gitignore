@@ -1,0 +1,11 @@
+node_modules/
+app/dist/
+engine/target/
+release/
+*.part
+*.gguf
+*.log
+app/ui/js/
+engine/vendor/
+engine/.cargo/
+models/

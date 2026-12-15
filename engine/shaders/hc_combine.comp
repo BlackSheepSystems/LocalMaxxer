@@ -1,0 +1,26 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 u;
+    F32 n;
+    F32 y;
+    uint h;
+    uint s;
+    uint n_tok;
+} p;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= p.h * p.n_tok) return;
+    uint t = i / p.h;
+    uint j = i % p.h;
+    uint base = t * p.s * p.h + j;
+    float acc = 0.0;
+    for (uint k = 0; k < p.s; k++) acc += (1.0 / (1.0 + exp(-p.u.v[base + k * p.h]))) * p.n.v[base + k * p.h];
+    p.y.v[i] = acc / float(p.s);
+}

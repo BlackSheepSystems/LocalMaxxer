@@ -1,0 +1,150 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+#include "kvpage.glsl"
+
+layout(push_constant) uniform P {
+    F32 qg;
+    F32 k;
+    F32 v;
+    F32 qout;
+    F32 gout;
+    U32 kc;
+    U32 vc;
+    F32 qn;
+    F32 kn;
+    F32 rope;
+    uint pos;
+    uint n_head;
+    uint n_kv;
+    uint hd;
+    uint rope_dims;
+    float eps;
+    uint pt;
+    uint kvq;
+    uint gated;
+    uint donorm;
+    uint vnorm;
+    uint rope_stride;
+} p;
+
+shared float buf[512];
+shared float vbuf[512];
+shared float ks[16];
+shared float vsc[16];
+shared float red[64];
+
+void main() {
+    uint per = p.n_head + p.n_kv;
+    uint tk = gl_WorkGroupID.x / per;
+    uint h = gl_WorkGroupID.x % per;
+    uint t = gl_LocalInvocationID.x;
+    bool isq = h < p.n_head;
+    uint kh = isq ? 0u : h - p.n_head;
+    uint qmul = p.gated != 0u ? 2u : 1u;
+    uint qgb = tk * qmul * p.n_head * p.hd;
+    uint kvb = tk * p.n_kv * p.hd;
+    uint src = isq ? qgb + h * qmul * p.hd : kvb + kh * p.hd;
+    float ss = 0.0;
+    for (uint i = t; i < p.hd; i += 64) {
+        float v = isq ? p.qg.v[src + i] : p.k.v[src + i];
+        buf[i] = v;
+        ss += v * v;
+    }
+    ss = subgroupAdd(ss);
+    if (subgroupElect()) red[gl_SubgroupID] = ss;
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0; i < gl_NumSubgroups; i++) tot += red[i];
+    float r = inversesqrt(tot / float(p.hd) + p.eps);
+    if (p.donorm != 0u) for (uint i = t; i < p.hd; i += 64) buf[i] = buf[i] * r * (isq ? p.qn.v[i] : p.kn.v[i]);
+    barrier();
+    uint half_d = p.rope_dims / 2u;
+    uint rb = tk * p.rope_stride;
+    for (uint i = t; i < half_d; i += 64u) {
+        float c = p.rope.v[rb + i];
+        float s = p.rope.v[rb + half_d + i];
+        float x1 = buf[i];
+        float x2 = buf[i + half_d];
+        buf[i] = x1 * c - x2 * s;
+        buf[i + half_d] = x2 * c + x1 * s;
+    }
+    barrier();
+    if (isq) {
+        uint ob = (tk * p.n_head + h) * p.hd;
+        for (uint i = t; i < p.hd; i += 64) {
+            p.qout.v[ob + i] = buf[i];
+            p.gout.v[ob + i] = p.gated != 0u ? p.qg.v[src + p.hd + i] : 30.0;
+        }
+    } else {
+        uint kp = p.pos + tk;
+        uint dst = kv_row(kp, p.pt, p.n_kv, kh, kv_words(p.hd, p.kvq));
+        KVP kr = kv_page(p.kc, kp, p.pt);
+        KVP vr = kv_page(p.vc, kp, p.pt);
+        uint vs = kvb + kh * p.hd;
+        if (p.kvq == 0u) {
+            for (uint i = t; i < p.hd / 2u; i += 64) {
+                kr.v[dst + i] = packHalf2x16(vec2(buf[2u * i], buf[2u * i + 1u]));
+                vr.v[dst + i] = packHalf2x16(vec2(p.v.v[vs + 2u * i], p.v.v[vs + 2u * i + 1u]));
+            }
+        } else {
+            float vss = 0.0;
+            for (uint i = t; i < p.hd; i += 64) {
+                float vv = p.v.v[vs + i];
+                vbuf[i] = vv;
+                vss += vv * vv;
+            }
+            if (p.vnorm != 0u) {
+                vss = subgroupAdd(vss);
+                barrier();
+                if (subgroupElect()) red[gl_SubgroupID] = vss;
+                barrier();
+                float vt = 0.0;
+                for (uint i = 0; i < gl_NumSubgroups; i++) vt += red[i];
+                float vr = inversesqrt(vt / float(p.hd) + p.eps);
+                for (uint i = t; i < p.hd; i += 64) vbuf[i] *= vr;
+            }
+            barrier();
+            uint nb = p.hd / 32u;
+            if (t < nb) {
+                float a = 0.0;
+                float b = 0.0;
+                for (uint e = 0u; e < 32u; e++) {
+                    a = max(a, abs(buf[32u * t + e]));
+                    b = max(b, abs(vbuf[32u * t + e]));
+                }
+                ks[t] = a / 127.0;
+                vsc[t] = b / 127.0;
+            }
+            barrier();
+            for (uint i = t; i < p.hd / 4u; i += 64) {
+                uint blk = i >> 3;
+                float ik = ks[blk] > 0.0 ? 1.0 / ks[blk] : 0.0;
+                float iv = vsc[blk] > 0.0 ? 1.0 / vsc[blk] : 0.0;
+                uint wk = 0u;
+                uint wv = 0u;
+                for (uint e = 0u; e < 4u; e++) {
+                    int qk = clamp(int(round(buf[4u * i + e] * ik)), -127, 127);
+                    int qv = clamp(int(round(vbuf[4u * i + e] * iv)), -127, 127);
+                    wk |= (uint(qk) & 0xFFu) << (8u * e);
+                    wv |= (uint(qv) & 0xFFu) << (8u * e);
+                }
+                kr.v[dst + i] = wk;
+                vr.v[dst + i] = wv;
+            }
+            for (uint i = t; i < p.hd / 64u; i += 64) {
+                kr.v[dst + p.hd / 4u + i] = packHalf2x16(vec2(ks[2u * i], ks[2u * i + 1u]));
+                vr.v[dst + p.hd / 4u + i] = packHalf2x16(vec2(vsc[2u * i], vsc[2u * i + 1u]));
+            }
+        }
+    }
+}

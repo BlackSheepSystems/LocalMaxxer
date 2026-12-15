@@ -1,0 +1,174 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_integer_dot_product : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    U32 tab;
+    U32 qx;
+    F32 dx;
+    F32 sx;
+    U32 pairs;
+    F32 o;
+    F32 pw;
+    uint cols;
+    uint rows;
+    uint gu;
+    uint act;
+} p;
+
+const uint R = 64u;
+const uint T = 64u;
+const uint WS = 9u;
+
+shared uint wg[R * WS];
+shared uint wu[R * WS];
+shared float gsc[R * 8u];
+shared float gmn[R * 8u];
+shared float usc[R * 8u];
+shared float umn[R * 8u];
+shared uint xq[T * 8u];
+shared float xd[T];
+shared float xs[T];
+
+uint byte_of(U32 w, uint base, uint b) {
+    return (w.v[base + b / 4u] >> (8u * (b % 4u))) & 0xFFu;
+}
+
+void scales(U32 w, uint base, uint s, out float sc, out float mn) {
+    vec2 dm = unpackHalf2x16(w.v[base]);
+    uint a;
+    uint m;
+    if (s < 4u) {
+        a = byte_of(w, base + 1u, s) & 63u;
+        m = byte_of(w, base + 1u, s + 4u) & 63u;
+    } else {
+        a = (byte_of(w, base + 1u, s + 4u) & 0xFu) | ((byte_of(w, base + 1u, s - 4u) >> 6u) << 4u);
+        m = (byte_of(w, base + 1u, s + 4u) >> 4u) | ((byte_of(w, base + 1u, s) >> 6u) << 4u);
+    }
+    sc = dm.x * float(a);
+    mn = dm.y * float(m);
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint tb = gl_WorkGroupID.y * 8u;
+    U32 gw = U32(uvec2(p.tab.v[tb + (p.gu != 0u ? 0u : 4u)], p.tab.v[tb + (p.gu != 0u ? 1u : 5u)]));
+    U32 uw = U32(uvec2(p.tab.v[tb + 2u], p.tab.v[tb + 3u]));
+    uint ps = p.tab.v[tb + 6u];
+    uint pc = min(p.tab.v[tb + 7u] & 0xFFFFu, T);
+    uint r0 = gl_WorkGroupID.x * R;
+    uint lr = tid & 63u;
+    uint tg = tid >> 6;
+    uint row = r0 + lr;
+    uint nb = p.cols / 32u;
+    uint spr = p.cols / 256u;
+    uint xw = p.cols / 4u;
+    float ag[16];
+    float au[16];
+    for (uint i = 0u; i < 16u; i++) {
+        ag[i] = 0.0;
+        au[i] = 0.0;
+    }
+    uint nt = (pc + 3u - tg) / 4u;
+    for (uint j = 0u; j < nb; j++) {
+        uint sb = j >> 3;
+        uint s = j & 7u;
+        uint mats = p.gu != 0u ? 2u : 1u;
+        for (uint idx = tid; idx < mats * R * 8u; idx += 256u) {
+            uint m = idx / (R * 8u);
+            uint rem = idx - m * R * 8u;
+            uint rr = rem >> 3;
+            uint k = rem & 7u;
+            uint r = r0 + rr;
+            uint word = 0u;
+            if (r < p.rows) {
+                uint base = r * spr * 36u + sb * 36u;
+                uint wv = m == 0u ? gw.v[base + 4u + 8u * (s >> 1) + k] : uw.v[base + 4u + 8u * (s >> 1) + k];
+                word = (wv >> (4u * (s & 1u))) & 0x0F0F0F0Fu;
+            }
+            if (m == 0u) wg[rr * WS + k] = word;
+            else wu[rr * WS + k] = word;
+        }
+        if (s == 0u) {
+            for (uint idx = tid; idx < mats * R * 8u; idx += 256u) {
+                uint m = idx / (R * 8u);
+                uint rem = idx - m * R * 8u;
+                uint rr = rem >> 3;
+                uint ss = rem & 7u;
+                uint r = r0 + rr;
+                float sc = 0.0;
+                float mn = 0.0;
+                if (r < p.rows) {
+                    uint base = r * spr * 36u + sb * 36u;
+                    if (m == 0u) scales(gw, base, ss, sc, mn);
+                    else scales(uw, base, ss, sc, mn);
+                }
+                if (m == 0u) {
+                    gsc[rr * 8u + ss] = sc;
+                    gmn[rr * 8u + ss] = mn;
+                } else {
+                    usc[rr * 8u + ss] = sc;
+                    umn[rr * 8u + ss] = mn;
+                }
+            }
+        }
+        for (uint idx = tid; idx < T * 8u; idx += 256u) {
+            uint lt = idx >> 3;
+            uint k = idx & 7u;
+            uint xr = p.gu != 0u ? (lt < pc ? p.pairs.v[ps + lt] : 0u) : ps + lt;
+            xq[idx] = lt < pc ? p.qx.v[xr * xw + j * 8u + k] : 0u;
+        }
+        if (tid < T) {
+            uint xr = p.gu != 0u ? (tid < pc ? p.pairs.v[ps + tid] : 0u) : ps + tid;
+            xd[tid] = tid < pc ? p.dx.v[xr * nb + j] : 0.0;
+            xs[tid] = tid < pc ? p.sx.v[xr * nb + j] : 0.0;
+        }
+        barrier();
+        if (row < p.rows) {
+            uint w0[8];
+            for (uint k = 0u; k < 8u; k++) w0[k] = wg[lr * WS + k];
+            float s0 = gsc[lr * 8u + s];
+            float m0 = gmn[lr * 8u + s];
+            for (uint q = 0u; q < 16u; q++) {
+                if (q >= nt) break;
+                uint lt = tg + 4u * q;
+                int dp = 0;
+                for (uint k = 0u; k < 8u; k++) dp += dotPacked4x8EXT(int(w0[k]), int(xq[lt * 8u + k]));
+                ag[q] += s0 * xd[lt] * float(dp) - m0 * xs[lt];
+            }
+            if (p.gu != 0u) {
+                for (uint k = 0u; k < 8u; k++) w0[k] = wu[lr * WS + k];
+                s0 = usc[lr * 8u + s];
+                m0 = umn[lr * 8u + s];
+                for (uint q = 0u; q < 16u; q++) {
+                    if (q >= nt) break;
+                    uint lt = tg + 4u * q;
+                    int dp = 0;
+                    for (uint k = 0u; k < 8u; k++) dp += dotPacked4x8EXT(int(w0[k]), int(xq[lt * 8u + k]));
+                    au[q] += s0 * xd[lt] * float(dp) - m0 * xs[lt];
+                }
+            }
+        }
+        barrier();
+    }
+    if (row >= p.rows) return;
+    for (uint q = 0u; q < 16u; q++) {
+        if (q >= nt) break;
+        uint lt = tg + 4u * q;
+        uint pi = ps + lt;
+        if (p.gu != 0u) {
+            float g = ag[q];
+            float u = au[q];
+            float h = p.act == 2u ? 0.5 * g * (1.0 + tanh(0.7978846 * (g + 0.044715 * g * g * g))) * u : g / (1.0 + exp(-g)) * u;
+            p.o.v[pi * p.rows + row] = h;
+        } else {
+            p.o.v[pi * p.rows + row] = p.pw.v[pi] * ag[q];
+        }
+    }
+}

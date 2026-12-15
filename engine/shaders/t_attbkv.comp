@@ -1,0 +1,55 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 128) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 q;
+    F32 dout;
+    F32 pr;
+    F32 ds;
+    F32 dkc;
+    F32 dvc;
+    F32 dkb;
+    F32 dvb;
+    U32 ctxn;
+    uint s;
+    uint na;
+    float scale;
+} p;
+
+void main() {
+    uint x = gl_WorkGroupID.x;
+    uint g = gl_WorkGroupID.y;
+    uint d = gl_LocalInvocationID.x;
+    uint J = p.s + 8u;
+    bool ctx = x < p.s;
+    uint a0 = ctx ? 0u : (x - p.s) / 8u;
+    uint a1 = ctx ? p.na : a0 + 1u;
+    uint j = ctx ? x : p.s + (x - p.s) % 8u;
+    float dk = 0.0;
+    float dv = 0.0;
+    for (uint a = a0; a < a1; a++) {
+        if (ctx && j >= p.ctxn.v[a]) continue;
+        for (uint hh = 0u; hh < 8u; hh++) {
+            uint h = g * 8u + hh;
+            for (uint k = 0u; k < 8u; k++) {
+                uint pi = ((a * 16u + h) * 8u + k) * J + j;
+                uint ri = ((a * 8u + k) * 16u + h) * 128u + d;
+                dk += p.ds.v[pi] * p.q.v[ri];
+                dv += p.pr.v[pi] * p.dout.v[ri];
+            }
+        }
+    }
+    if (ctx) {
+        p.dkc.v[(x * 2u + g) * 128u + d] = dk * p.scale;
+        p.dvc.v[(x * 2u + g) * 128u + d] = dv;
+    } else {
+        uint b = x - p.s;
+        p.dkb.v[(b * 2u + g) * 128u + d] = dk * p.scale;
+        p.dvb.v[(b * 2u + g) * 128u + d] = dv;
+    }
+}

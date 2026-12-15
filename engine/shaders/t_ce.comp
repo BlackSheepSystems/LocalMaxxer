@@ -1,0 +1,71 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 z;
+    U32 label;
+    F32 wt;
+    F32 stats;
+    uint vocab;
+    float inv_norm;
+    uint grad;
+} p;
+
+shared float rm[256];
+shared uint ri[256];
+
+void main() {
+    uint r = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    uint base = r * p.vocab;
+    float mx = -3.0e38;
+    uint mi = 0u;
+    for (uint j = tid; j < p.vocab; j += 256u) {
+        float v = p.z.v[base + j];
+        if (v > mx) {
+            mx = v;
+            mi = j;
+        }
+    }
+    rm[tid] = mx;
+    ri[tid] = mi;
+    barrier();
+    for (uint st = 128u; st > 0u; st >>= 1) {
+        if (tid < st && (rm[tid + st] > rm[tid] || (rm[tid + st] == rm[tid] && ri[tid + st] < ri[tid]))) {
+            rm[tid] = rm[tid + st];
+            ri[tid] = ri[tid + st];
+        }
+        barrier();
+    }
+    mx = rm[0];
+    uint am = ri[0];
+    barrier();
+    float s = 0.0;
+    for (uint j = tid; j < p.vocab; j += 256u) s += exp(p.z.v[base + j] - mx);
+    rm[tid] = s;
+    barrier();
+    for (uint st = 128u; st > 0u; st >>= 1) {
+        if (tid < st) rm[tid] += rm[tid + st];
+        barrier();
+    }
+    float lse = mx + log(rm[0]);
+    uint l = p.label.v[r];
+    bool ok = l < p.vocab;
+    float w = p.wt.v[r];
+    if (tid == 0u) {
+        p.stats.v[r * 3u] = ok ? w * (lse - p.z.v[base + l]) : 0.0;
+        p.stats.v[r * 3u + 1u] = float(am);
+        p.stats.v[r * 3u + 2u] = ok ? 1.0 : 0.0;
+    }
+    barrier();
+    if (p.grad == 0u) return;
+    for (uint j = tid; j < p.vocab; j += 256u) {
+        float g = ok ? w * p.inv_norm * (exp(p.z.v[base + j] - lse) - (j == l ? 1.0 : 0.0)) : 0.0;
+        p.z.v[base + j] = g;
+    }
+}

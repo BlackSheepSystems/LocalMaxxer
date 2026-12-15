@@ -1,0 +1,61 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 y;
+    F32 a;
+    F32 b;
+    F32 c;
+    U32 idx;
+    uint n;
+    uint h;
+    uint mode;
+    float val;
+} p;
+
+float sg(float x) {
+    return 1.0 / (1.0 + exp(-x));
+}
+
+void main() {
+    uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 256u + gl_LocalInvocationID.x;
+    if (i >= p.n) return;
+    if (p.mode == 0u) {
+        p.y.v[i] = p.val;
+    } else if (p.mode == 1u) {
+        p.y.v[i] = p.a.v[i] + p.b.v[i];
+    } else if (p.mode == 2u) {
+        uint w = p.idx.v[i >> 2];
+        int q = int(w << (24u - 8u * (i & 3u))) >> 24;
+        p.y.v[i] = float(q) * p.a.v[i / p.h];
+    } else if (p.mode == 3u) {
+        uint r = i / p.h;
+        uint c = i % p.h;
+        p.y.v[i] = r % 8u == 0u ? p.a.v[(r / 8u) * p.h + c] : p.b.v[c];
+    } else if (p.mode == 4u) {
+        uint r = i / p.h;
+        uint c = i % p.h;
+        p.y.v[i] = p.a.v[p.idx.v[r] * p.h + c];
+    } else if (p.mode == 5u) {
+        uint r = i / p.h;
+        uint c = i % p.h;
+        p.y.v[p.idx.v[r] * p.h + c] = p.a.v[i];
+    } else if (p.mode == 6u) {
+        float g = p.a.v[i];
+        p.y.v[i] = g * sg(g) * p.b.v[i];
+    } else if (p.mode == 7u) {
+        float g = p.a.v[i];
+        float u = p.b.v[i];
+        float da = p.c.v[i];
+        float s = sg(g);
+        p.y.v[i] = da * u * s * (1.0 + g * (1.0 - s));
+        p.c.v[i] = da * g * s;
+    } else if (p.mode == 8u) {
+        p.y.v[i] += p.a.v[i];
+    }
+}

@@ -1,0 +1,54 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    U32 qs;
+    F32 sc;
+    F32 x;
+    F32 y;
+    uint cols;
+    uint rph;
+    uint n_head;
+    uint x_tok;
+    uint x_head;
+    uint x_off;
+    uint y_tok;
+    uint y_head;
+    uint y_off;
+} p;
+
+shared float xs[1024];
+
+void main() {
+    uint chunks = (p.rph + 63u) / 64u;
+    uint wg = gl_WorkGroupID.x;
+    uint t = wg / (p.n_head * chunks);
+    uint rem = wg - t * p.n_head * chunks;
+    uint h = rem / chunks;
+    uint ch = rem - h * chunks;
+    uint xb = t * p.x_tok + h * p.x_head + p.x_off;
+    for (uint i = gl_LocalInvocationID.x; i < p.cols; i += 64u) xs[i] = p.x.v[xb + i];
+    barrier();
+    uint r = ch * 64u + gl_LocalInvocationID.x;
+    if (r >= p.rph) return;
+    uint row = h * p.rph + r;
+    uint nb = p.cols / 32u;
+    float acc = 0.0;
+    for (uint b = 0u; b < nb; b++) {
+        float d = p.sc.v[row * nb + b];
+        uint wb = (row * p.cols + b * 32u) / 4u;
+        float s = 0.0;
+        for (uint k = 0u; k < 8u; k++) {
+            uint w = p.qs.v[wb + k];
+            uint i = b * 32u + k * 4u;
+            s += float(int(w << 24) >> 24) * xs[i] + float(int(w << 16) >> 24) * xs[i + 1u] + float(int(w << 8) >> 24) * xs[i + 2u] + float(int(w) >> 24) * xs[i + 3u];
+        }
+        acc += d * s;
+    }
+    p.y.v[t * p.y_tok + h * p.y_head + p.y_off + r] = acc;
+}

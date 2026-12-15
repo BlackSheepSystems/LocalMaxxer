@@ -1,0 +1,38 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 128) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 ik;
+    F32 part;
+    F32 pooled;
+    uint pos0;
+    uint n_tok;
+    uint d;
+    F32 ck;
+    uint ck_t;
+    uint ck_n;
+    uint ck_stride;
+} p;
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    if (i >= p.d) return;
+    uint b0 = p.pos0 >> 2;
+    for (uint t = 0u; t < p.n_tok; t++) {
+        uint pos = p.pos0 + t;
+        uint slot = pos & 3u;
+        p.part.v[slot * p.d + i] = p.ik.v[t * p.d + i];
+        if (slot == 3u) {
+            float m = 0.25 * (p.part.v[i] + p.part.v[p.d + i] + p.part.v[2u * p.d + i] + p.part.v[3u * p.d + i]);
+            p.pooled.v[((pos >> 2) - b0) * p.d + i] = m;
+        }
+        if (t >= p.ck_t && t - p.ck_t < p.ck_n) {
+            uint so = (t - p.ck_t) * p.ck_stride;
+            for (uint s = 0u; s < 4u; s++) p.ck.v[so + s * p.d + i] = p.part.v[s * p.d + i];
+        }
+    }
+}

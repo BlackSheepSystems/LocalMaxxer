@@ -1,0 +1,56 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 pooled;
+    F32 w;
+    F32 brope;
+    U32 kblk;
+    uint b0;
+    uint hd;
+    uint rope_dims;
+    float eps;
+} p;
+
+shared float buf[256];
+shared float red[64];
+
+void main() {
+    uint k = gl_WorkGroupID.x;
+    uint t = gl_LocalInvocationID.x;
+    uint base = k * p.hd;
+    float ss = 0.0;
+    for (uint i = t; i < p.hd; i += 64) {
+        float v = p.pooled.v[base + i];
+        buf[i] = v;
+        ss += v * v;
+    }
+    ss = subgroupAdd(ss);
+    if (subgroupElect()) red[gl_SubgroupID] = ss;
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0; i < gl_NumSubgroups; i++) tot += red[i];
+    float r = inversesqrt(tot / float(p.hd) + p.eps);
+    for (uint i = t; i < p.hd; i += 64) buf[i] = buf[i] * r * p.w.v[i];
+    barrier();
+    uint half_d = p.rope_dims / 2u;
+    uint rb = k * p.rope_dims;
+    if (t < half_d) {
+        float c = p.brope.v[rb + t];
+        float s = p.brope.v[rb + half_d + t];
+        float x1 = buf[t];
+        float x2 = buf[t + half_d];
+        buf[t] = x1 * c - x2 * s;
+        buf[t + half_d] = x2 * c + x1 * s;
+    }
+    barrier();
+    uint hw = p.hd / 2u;
+    for (uint i = t; i < hw; i += 64) p.kblk.v[(p.b0 + k) * hw + i] = packHalf2x16(vec2(buf[2u * i], buf[2u * i + 1u]));
+}

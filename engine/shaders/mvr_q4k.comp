@@ -1,0 +1,91 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    U32 w;
+    F32 unused;
+    F32 x;
+    F32 y;
+    uint cols;
+    uint first_row;
+    uint accumulate;
+    float alpha;
+    uint rows;
+} p;
+
+const uint R = 8u;
+
+shared float red[R * 8u];
+
+uint sbyte(uint s0, uint s1, uint s2, uint b) {
+    uint w = b < 4u ? s0 : (b < 8u ? s1 : s2);
+    return (w >> (8u * (b & 3u))) & 0xFFu;
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint i = lane & 31u;
+    uint q = i >> 3;
+    uint o = i & 7u;
+    uint j0 = 2u * q;
+    uint j1 = j0 + 1u;
+    uint lr0 = gl_WorkGroupID.x * R;
+    uint nsb = p.cols / 256u;
+    uint wpr = nsb * 36u;
+    float acc[R];
+    for (uint r = 0u; r < R; r++) acc[r] = 0.0;
+    for (uint b = lane >> 5; b < nsb; b += 2u) {
+        uint xo = b * 256u + 64u * q + 4u * o;
+        vec4 xa = vec4(p.x.v[xo], p.x.v[xo + 1u], p.x.v[xo + 2u], p.x.v[xo + 3u]);
+        vec4 xb = vec4(p.x.v[xo + 32u], p.x.v[xo + 33u], p.x.v[xo + 34u], p.x.v[xo + 35u]);
+        float sa = xa.x + xa.y + xa.z + xa.w;
+        float sb = xb.x + xb.y + xb.z + xb.w;
+        for (uint r = 0u; r < R; r++) {
+            uint lr = lr0 + r;
+            if (lr >= p.rows) break;
+            uint base = (lr + p.first_row) * wpr + b * 36u;
+            vec2 dm = unpackHalf2x16(p.w.v[base]);
+            uint s0 = p.w.v[base + 1u];
+            uint s1 = p.w.v[base + 2u];
+            uint s2 = p.w.v[base + 3u];
+            uint c0;
+            uint m0;
+            uint c1;
+            uint m1;
+            if (q < 2u) {
+                c0 = sbyte(s0, s1, s2, j0) & 63u;
+                m0 = sbyte(s0, s1, s2, j0 + 4u) & 63u;
+                c1 = sbyte(s0, s1, s2, j1) & 63u;
+                m1 = sbyte(s0, s1, s2, j1 + 4u) & 63u;
+            } else {
+                c0 = (sbyte(s0, s1, s2, j0 + 4u) & 0xFu) | ((sbyte(s0, s1, s2, j0 - 4u) >> 6u) << 4u);
+                m0 = (sbyte(s0, s1, s2, j0 + 4u) >> 4u) | ((sbyte(s0, s1, s2, j0) >> 6u) << 4u);
+                c1 = (sbyte(s0, s1, s2, j1 + 4u) & 0xFu) | ((sbyte(s0, s1, s2, j1 - 4u) >> 6u) << 4u);
+                m1 = (sbyte(s0, s1, s2, j1 + 4u) >> 4u) | ((sbyte(s0, s1, s2, j1) >> 6u) << 4u);
+            }
+            uint qw = p.w.v[base + 4u + 8u * q + o];
+            vec4 lo = vec4(float(qw & 0xFu), float((qw >> 8) & 0xFu), float((qw >> 16) & 0xFu), float((qw >> 24) & 0xFu));
+            vec4 hi = vec4(float((qw >> 4) & 0xFu), float((qw >> 12) & 0xFu), float((qw >> 20) & 0xFu), float(qw >> 28));
+            acc[r] += dm.x * (float(c0) * dot(lo, xa) + float(c1) * dot(hi, xb)) - dm.y * (float(m0) * sa + float(m1) * sb);
+        }
+    }
+    for (uint r = 0u; r < R; r++) {
+        float t = subgroupAdd(acc[r]);
+        if (subgroupElect()) red[r * 8u + gl_SubgroupID] = t;
+    }
+    barrier();
+    uint r = gl_LocalInvocationID.x;
+    if (r < R && lr0 + r < p.rows) {
+        float t = 0.0;
+        for (uint k = 0u; k < gl_NumSubgroups; k++) t += red[r * 8u + k];
+        uint oo = lr0 + r;
+        p.y.v[oo] = (p.accumulate != 0u ? p.y.v[oo] : 0.0) + p.alpha * t;
+    }
+}

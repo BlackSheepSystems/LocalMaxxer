@@ -1,0 +1,48 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 src;
+    F32 vsrc;
+    F32 rk;
+    F32 rv;
+    F32 rope;
+    uint n_heads;
+    uint hd;
+    uint pos0;
+    uint ring_mask;
+    uint write;
+    uint src_stride;
+    uint v_stride;
+} p;
+
+void main() {
+    uint t = gl_WorkGroupID.x / p.n_heads;
+    uint hh = gl_WorkGroupID.x - t * p.n_heads;
+    uint half_d = p.hd / 2u;
+    uint sb = t * p.src_stride + hh * p.hd;
+    uint rb = t * p.hd;
+    uint dst = (((p.pos0 + t) & p.ring_mask) * p.n_heads + hh) * p.hd;
+    for (uint i = gl_LocalInvocationID.x; i < half_d; i += 64u) {
+        float c = p.rope.v[rb + i];
+        float s = p.rope.v[rb + half_d + i];
+        float x1 = p.src.v[sb + i];
+        float x2 = p.src.v[sb + half_d + i];
+        float y1 = x1 * c - x2 * s;
+        float y2 = x2 * c + x1 * s;
+        if (p.write == 0u) {
+            p.src.v[sb + i] = y1;
+            p.src.v[sb + half_d + i] = y2;
+        } else {
+            p.rk.v[dst + i] = y1;
+            p.rk.v[dst + half_d + i] = y2;
+            uint vb = t * p.v_stride + hh * p.hd;
+            p.rv.v[dst + i] = p.vsrc.v[vb + i];
+            p.rv.v[dst + half_d + i] = p.vsrc.v[vb + half_d + i];
+        }
+    }
+}

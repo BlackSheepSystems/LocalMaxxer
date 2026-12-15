@@ -1,0 +1,20 @@
+{
+  "name": "localmaxxer",
+  "productName": "LocalMaxxer",
+  "version": "0.1.0",
+  "updateRepo": "LocalMaxxer/LocalMaxxer",
+  "private": true,
+  "description": "Fast local Mixture-of-Experts AI for everyday GPUs",
+  "author": "LocalMaxxer contributors",
+  "license": "MIT",
+  "main": "dist/main/main.js",
+  "desktopName": "localmaxxer.desktop",
+  "scripts": {
+    "build": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,36 @@
+name: Release builds
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the builds to, for example v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  GLSLANG: "16.6.0"
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: glslang
+        run: |
+          curl -fsSL -o /tmp/glslang.tgz "https://github.com/KhronosGroup/glslang/releases/download/$GLSLANG/glslang-$GLSLANG-linux-x86_64-release.tar.gz"
+          echo "2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce  /tmp/glslang.tgz" | sha256sum -c -
+          mkdir -p /tmp/glslang && tar -xzf /tmp/glslang.tgz -C /tmp/glslang
+          echo "LMX_GLSLANG=/tmp/glslang/bin/glslang" >> "$GITHUB_ENV"
+      - name: Build and package
+        run: bash scripts/package-linux.sh
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" release/LocalMaxxer-linux-x64.tar.gz release/LocalMaxxer-linux-x64.tar.gz.sha256 release/LocalMaxxer-linux-x64.run --clobber
+

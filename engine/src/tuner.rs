@@ -1,0 +1,443 @@
+use crate::catalog::{self, ModelSpec, Pack};
+use crate::hw::{BenchReport, HwReport};
+use crate::json::Json;
+
+const GIB: f64 = 1073741824.0;
+
+#[derive(Clone, Debug)]
+pub struct Budget {
+    pub cpu_only: bool,
+    pub usable_vram_gib: f64,
+    pub ram_total_gib: f64,
+    pub ram_budget_gib: f64,
+    pub gpu_bw_gbs: f64,
+    pub ram_bw_gbs: f64,
+    pub pcie_gbs: f64,
+    pub measured: bool,
+}
+
+const VRAM_RUNTIME_GIB: f64 = 0.75;
+const RAM_RESERVED_GIB: f64 = 4.5 + 1.5 + 1.0 + 0.75;
+const STEP_FIXED_S: f64 = 0.0015;
+const LAYER_SYNC_S: f64 = 0.00012;
+const GPU_DENSE_EFF: f64 = 0.85;
+const GPU_EXPERT_EFF: f64 = 0.5;
+const CPU_EXPERT_EFF: f64 = 0.45;
+const CPU_ONLY_EFF: f64 = 0.32;
+const SSD_GBS: f64 = 1.5;
+const MAX_DISK_SHARE: f64 = 0.06;
+
+impl Budget {
+    pub fn from(hw: &HwReport, bench: Option<&BenchReport>) -> Budget {
+        let gpu = hw.primary_gpu().filter(|g| g.discrete);
+        let usable_vram_gib = gpu.map(|g| g.usable_vram_bytes() as f64 / GIB).unwrap_or(0.0);
+        let cpu_only = gpu.is_none() || usable_vram_gib < 2.5;
+        let ram_total_gib = hw.ram.total_bytes as f64 / GIB;
+
+        let est_ram_bw = {
+            let mts = hw.ram.speed_mts() as f64;
+            if mts > 0.0 { mts * 16.0 / 1000.0 * 0.75 } else { 30.0 }
+        };
+        let gb = bench.and_then(|b| b.gpu.as_ref());
+        Budget {
+            cpu_only,
+            usable_vram_gib,
+            ram_total_gib,
+            ram_budget_gib: (ram_total_gib - RAM_RESERVED_GIB).max(2.0),
+            gpu_bw_gbs: gb.map(|g| g.vram_bw_gbs).filter(|v| *v > 1.0).unwrap_or(250.0),
+            ram_bw_gbs: bench.map(|b| b.ram_read_gbs).filter(|v| *v > 1.0).unwrap_or(est_ram_bw),
+            pcie_gbs: gb.map(|g| g.h2d_gbs).filter(|v| *v > 0.1).unwrap_or(12.0),
+            measured: bench.is_some(),
+        }
+    }
+
+    pub fn to_json(&self) -> Json {
+        Json::obj()
+            .set("cpu_only", self.cpu_only)
+            .set("usable_vram_gb", self.usable_vram_gib)
+            .set("ram_total_gb", self.ram_total_gib)
+            .set("ram_budget_gb", self.ram_budget_gib)
+            .set("gpu_bw_gbs", self.gpu_bw_gbs)
+            .set("ram_bw_gbs", self.ram_bw_gbs)
+            .set("pcie_gbs", self.pcie_gbs)
+            .set("measured", self.measured)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub pack_id: &'static str,
+    pub pack_label: &'static str,
+    pub pack_note: &'static str,
+    pub pack_rank: u8,
+    pub mode: &'static str,
+    pub vram_cache_gib: f64,
+    pub experts_resident: u32,
+    pub residency: f64,
+    pub hit_rate: f64,
+    pub ram_needed_gib: f64,
+    pub vram_needed_gib: f64,
+    pub download_gb: f64,
+    pub tok_s_low: f64,
+    pub tok_s_high: f64,
+    pub tok_s_ceiling: f64,
+    pub prefill_8k_s: f64,
+}
+
+pub fn hit_rate(residency: f64, dynamic: bool) -> f64 {
+    let h = 1.0 - (1.0 - residency.clamp(0.0, 1.0)).powf(3.9);
+    (h + if dynamic { 0.03 } else { 0.0 }).min(if residency >= 1.0 { 1.0 } else { 0.97 })
+}
+
+fn packs_for(m: &ModelSpec) -> Vec<Pack> {
+    match m.native_expert_bpw {
+        Some(_) => vec![catalog::NATIVE_PACK],
+        None => catalog::PACKS.to_vec(),
+    }
+}
+
+pub fn plan_model(m: &ModelSpec, pack: &Pack, b: &Budget) -> Option<Plan> {
+    let expert_params_each = m.expert_params / m.expert_count as f64;
+    let n = m.expert_count as f64;
+    let download_gb = (n * expert_params_each * (pack.hot_bpw + if pack.hot_bpw != pack.cold_bpw { pack.cold_bpw } else { 0.0 }) / 8.0 + m.body_params * pack.body_bpw / 8.0 + m.embed_params * 4.5 / 8.0) / 1e9 + m.side_table_gb;
+    estimate(m, pack.hot_bpw, pack.cold_bpw, pack.body_bpw, download_gb, (pack.id, pack.label, pack.note, pack.rank), b)
+}
+
+pub fn plan_variant(m: &ModelSpec, v: &catalog::Variant, b: &Budget) -> Option<Plan> {
+    estimate(m, v.expert_bpw, v.expert_bpw, v.body_bpw, v.download_gb, (v.id, v.label, v.note, 3), b)
+}
+
+fn estimate(m: &ModelSpec, hot_bpw: f64, cold_bpw: f64, body_bpw: f64, download_gb: f64, id: (&'static str, &'static str, &'static str, u8), b: &Budget) -> Option<Plan> {
+    let bytes = |params: f64, bpw: f64| params * bpw / 8.0;
+    let expert_params_each = m.expert_params / m.expert_count as f64;
+    let hot_each = bytes(expert_params_each, hot_bpw);
+    let cold_each = bytes(expert_params_each, cold_bpw);
+    let body = bytes(m.body_params, body_bpw);
+    let embed = bytes(m.embed_params, 4.5);
+    let n = m.expert_count as f64;
+    let routed_hot = bytes(m.routed_params_per_token, hot_bpw);
+    let routed_cold = bytes(m.routed_params_per_token, cold_bpw);
+    let sync = m.layers as f64 * LAYER_SYNC_S;
+    let (pack_id, pack_label, pack_note, pack_rank) = id;
+
+    if b.cpu_only {
+        let ram_needed = (n * cold_each + body + embed) / GIB;
+        let ram_share = (b.ram_budget_gib * GIB - body - embed).max(0.0) / (n * cold_each);
+        let disk_share = 1.0 - hit_rate(ram_share.min(1.0), false);
+        if ram_share < 0.25 || disk_share > MAX_DISK_SHARE {
+            return None;
+        }
+        let step = (routed_cold * (1.0 - disk_share) + body) / 1e9 / (b.ram_bw_gbs * CPU_ONLY_EFF) + disk_share * routed_cold / 1e9 / SSD_GBS + STEP_FIXED_S;
+        let ceil = 1.0 / step;
+        return Some(Plan {
+            pack_id,
+            pack_label,
+            pack_note,
+            pack_rank,
+            mode: if disk_share > 0.001 { "cpu-disk" } else { "cpu-only" },
+            vram_cache_gib: 0.0,
+            experts_resident: 0,
+            residency: 0.0,
+            hit_rate: 0.0,
+            ram_needed_gib: ram_needed.min(b.ram_budget_gib),
+            vram_needed_gib: 0.0,
+            download_gb,
+            tok_s_low: ceil * 0.75,
+            tok_s_high: ceil,
+            tok_s_ceiling: ceil,
+            prefill_8k_s: 8192.0 / 40.0,
+        });
+    }
+
+    let vram_for_model = b.usable_vram_gib - VRAM_RUNTIME_GIB - m.kv_gb_32k;
+    let cache_gib = vram_for_model - body / GIB;
+    if cache_gib < 0.0 {
+        return None;
+    }
+    let resident = ((cache_gib * GIB) / hot_each).floor().min(n);
+    let residency = resident / n;
+    let ram_slots = ((b.ram_budget_gib * GIB - embed).max(0.0) / cold_each).min(n);
+    let dynamic = ram_slots >= n;
+    let ram_reach = if dynamic { 1.0 } else { ((resident + ram_slots) / n).min(1.0) };
+    let h_gpu = hit_rate(residency, dynamic);
+    let h_mem = hit_rate(ram_reach, false).max(h_gpu);
+    let disk_share = 1.0 - h_mem;
+    if residency < 1.0 && disk_share > MAX_DISK_SHARE {
+        return None;
+    }
+    let mode = if residency >= 1.0 {
+        "all-in-vram"
+    } else if dynamic {
+        "dynamic-cache"
+    } else if disk_share > 0.001 {
+        "disk-assisted"
+    } else {
+        "per-chat-cache"
+    };
+    let ram_needed = if residency >= 1.0 { embed / GIB } else { ((ram_slots * cold_each) + embed) / GIB };
+
+    let dense_s = body / 1e9 / (b.gpu_bw_gbs * GPU_DENSE_EFF);
+    let hits_s = h_gpu * routed_hot / 1e9 / (b.gpu_bw_gbs * GPU_EXPERT_EFF);
+    let cpu_s = (h_mem - h_gpu) * routed_cold / 1e9 / (b.ram_bw_gbs * CPU_EXPERT_EFF) + disk_share * routed_cold / 1e9 / SSD_GBS;
+    let step = dense_s + hits_s.max(cpu_s) + sync + STEP_FIXED_S;
+    let ceil = 1.0 / step;
+
+    let stream_gb = (n - resident) * hot_each / 1e9;
+    let prefill_8k_s = 4.0 * stream_gb / b.pcie_gbs.max(0.5) + 8192.0 * (m.routed_params_per_token + m.body_params) * 2.0 / 1e12 / 4.0;
+
+    Some(Plan {
+        pack_id,
+        pack_label,
+        pack_note,
+        pack_rank,
+        mode,
+        vram_cache_gib: cache_gib,
+        experts_resident: resident as u32,
+        residency,
+        hit_rate: h_gpu,
+        ram_needed_gib: ram_needed,
+        vram_needed_gib: VRAM_RUNTIME_GIB + m.kv_gb_32k + body / GIB + resident * hot_each / GIB,
+        download_gb,
+        tok_s_low: ceil * 0.75,
+        tok_s_high: ceil,
+        tok_s_ceiling: ceil,
+        prefill_8k_s,
+    })
+}
+
+pub fn context_max(m: &ModelSpec, p: Option<&Plan>, b: &Budget) -> u32 {
+    let per_token = m.kv_kb_per_token * 1024.0;
+    let room = match p {
+        Some(p) if !b.cpu_only => (b.usable_vram_gib - (p.vram_needed_gib - p.vram_cache_gib) - 1.0).max(0.0) * GIB,
+        Some(_) => (b.ram_budget_gib - p.map(|p| p.ram_needed_gib).unwrap_or(0.0) - 1.0).max(0.0) * GIB,
+        None => 0.0,
+    };
+    let fit = ((room / per_token) as u64).min(m.max_context as u64);
+    const STEPS: [u64; 13] = [4096, 8192, 16384, 32768, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576];
+    STEPS.iter().copied().filter(|s| *s <= fit).max().unwrap_or(4096) as u32
+}
+
+pub fn best_plan(m: &ModelSpec, b: &Budget) -> Option<Plan> {
+    if !m.variants.is_empty() {
+        let plans: Vec<(u8, Plan)> = m.variants.iter().filter_map(|v| plan_variant(m, v, b).map(|p| (v.quality, p))).collect();
+        let roomy = plans.iter().filter(|(_, p)| p.mode != "disk-assisted").max_by_key(|(q, _)| *q).map(|(_, p)| p.clone());
+        return roomy.or_else(|| plans.into_iter().map(|(_, p)| p).max_by(|x, y| x.tok_s_high.total_cmp(&y.tok_s_high)));
+    }
+    let mut packs = packs_for(m);
+    packs.sort_by(|x, y| y.rank.cmp(&x.rank));
+    for p in &packs {
+        if let Some(plan) = plan_model(m, p, b) {
+            if !b.cpu_only && plan.residency < 0.08 && p.rank > 1 {
+                continue;
+            }
+            if p.id == "max" && (b.cpu_only || plan.residency < 0.5) {
+                continue;
+            }
+            return Some(plan);
+        }
+    }
+    None
+}
+
+pub struct Tier {
+    pub gpu_class: &'static str,
+    pub headline: String,
+    pub primary_target: bool,
+}
+
+pub fn tier(hw: &HwReport, b: &Budget) -> Tier {
+    let vram = hw.primary_gpu().filter(|g| g.discrete).map(|g| g.vram_bytes as f64 / GIB).unwrap_or(0.0);
+    let gpu_class = if b.cpu_only {
+        "cpu"
+    } else if vram < 5.0 {
+        "4gb"
+    } else if vram < 7.0 {
+        "6gb"
+    } else if vram < 10.5 {
+        "8gb"
+    } else if vram < 14.0 {
+        "12gb"
+    } else {
+        "16gb+"
+    };
+    let ram = (hw.ram.installed_bytes as f64 / GIB).round();
+    let headline = match gpu_class {
+        "cpu" => format!("CPU-only PC · {ram:.0}GB RAM"),
+        c => format!("{} GPU · {ram:.0}GB RAM", c.to_uppercase()),
+    };
+    Tier { gpu_class, headline, primary_target: gpu_class == "8gb" }
+}
+
+fn warnings(hw: &HwReport, b: &Budget) -> Vec<Json> {
+    let mut w = Vec::new();
+    let mut add = |level: &str, title: &str, text: String| {
+        w.push(Json::obj().set("level", level).set("title", title).set("text", text));
+    };
+    if b.measured && !b.cpu_only && b.pcie_gbs < 9.0 {
+        add(
+            "info",
+            "Narrow GPU link",
+            format!(
+                "Your GPU uploads at ~{:.1} GB/s (typical of PCIe 3.0 x8). Chat speed is mostly unaffected, but pasting long documents loads slower.",
+                b.pcie_gbs
+            ),
+        );
+    }
+    if b.measured && b.ram_bw_gbs < 35.0 {
+        add(
+            "tip",
+            "RAM is the speed limit",
+            format!(
+                "Measured RAM read speed is ~{:.0} GB/s. On 8GB GPUs, token speed scales almost directly with RAM speed — enabling XMP/DOCP in BIOS can help.",
+                b.ram_bw_gbs
+            ),
+        );
+    }
+    if hw.ram.mismatched_sticks() {
+        add(
+            "tip",
+            "Mismatched RAM sticks",
+            "Your memory sticks are different sizes, so part of your RAM runs in single-channel mode at half speed.".to_string(),
+        );
+    }
+    if b.ram_total_gib < 15.0 {
+        add("warn", "Less than 16GB RAM", "Only the smallest packs fit. Close other apps before chatting.".to_string());
+    }
+    if let Some(g) = hw.primary_gpu() {
+        if g.vram_budget_bytes.is_some() && g.discrete {
+            let others = g.vram_bytes.saturating_sub(g.usable_vram_bytes()) as f64 / GIB;
+            if others > 1.5 {
+                add("info", "VRAM in use by other apps", format!("About {others:.1}GB of VRAM is taken by Windows and open apps. Closing games or GPU-heavy apps frees more room for experts."));
+            }
+        }
+        if g.vendor_id == 0x1002 && g.coop_matrix_ext && !g.coop_matrix_usable() {
+            add("info", "No matrix cores on this GPU", "Your Radeon has no matrix units, so LocalMaxxer uses its fast int8 dot-product path instead (and ignores the driver's emulated matrix mode).".to_string());
+        }
+        if g.vendor_id == 0x10DE {
+            add("info", "NVIDIA GPU", "Running on Vulkan today; the CUDA fast path arrives in a later phase.".to_string());
+        }
+    }
+    w
+}
+
+pub fn recommend(hw: &HwReport, bench: Option<&BenchReport>) -> Json {
+    let b = Budget::from(hw, bench);
+    let t = tier(hw, &b);
+    let mut models: Vec<(ModelSpec, Option<Plan>)> = catalog::MODELS.iter().map(|m| (*m, best_plan(m, &b))).collect();
+
+    let best = models
+        .iter()
+        .filter(|(_, p)| p.as_ref().map(|p| (p.tok_s_low + p.tok_s_high) / 2.0 >= 18.0).unwrap_or(false))
+        .max_by_key(|(m, p)| (m.smarts, p.as_ref().map(|p| p.pack_rank).unwrap_or(0)))
+        .map(|(m, _)| m.id);
+    let best_speed = models.iter().find(|(m, _)| Some(m.id) == best).and_then(|(_, p)| p.as_ref()).map(|p| p.tok_s_high).unwrap_or(0.0);
+    let fastest = models
+        .iter()
+        .filter_map(|(m, p)| p.as_ref().map(|p| (m.id, p.tok_s_high)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .filter(|(id, s)| Some(*id) != best && *s >= best_speed * 1.1)
+        .map(|(id, _)| id);
+
+    models.sort_by(|(ma, pa), (mb, pb)| pb.is_some().cmp(&pa.is_some()).then(mb.smarts.cmp(&ma.smarts)));
+
+    let list: Vec<Json> = models
+        .iter()
+        .map(|(m, p)| {
+            let mut j = Json::obj()
+                .set("id", m.id)
+                .set("name", m.name)
+                .set("short", m.short)
+                .set("maker", m.maker)
+                .set("released", m.released)
+                .set("license", m.license)
+                .set("context", m.context)
+                .set("blurb", m.blurb)
+                .set("aa_index", m.aa_index)
+                .set("available_in", m.phase)
+                .set("mtp", m.has_mtp)
+                .set("turbo", crate::runtime::drafter_dir(m.id).is_some())
+                .set("arch", m.arch)
+                .set("runs", crate::model::SUPPORTED.contains(&m.arch))
+            .set("tools", matches!(m.arch, "qwen4exp" | "qwen35moe" | "qwen3moe"))
+                .set("fits", p.is_some())
+                .set("best", Some(m.id) == best)
+                .set("fastest", Some(m.id) == fastest);
+            j.push("context_max_model", m.max_context as u64);
+            j.push("context_max", context_max(m, p.as_ref(), &b) as u64);
+            j.push("kv_kb_per_token", m.kv_kb_per_token);
+            let vs: Vec<Json> = m
+                .variants
+                .iter()
+                .map(|v| {
+                    let p = plan_variant(m, v, &b);
+                    Json::obj()
+                        .set("id", v.id)
+                        .set("label", v.label)
+                        .set("download_gb", v.download_gb)
+                        .set("fits", p.as_ref().map(|p| p.mode != "disk-assisted").unwrap_or(false))
+                        .set("tok_s", p.as_ref().map(|p| p.tok_s_high))
+                })
+                .collect();
+            j.push("variants", vs);
+            if let Some(p) = p {
+                j.push(
+                    "plan",
+                    Json::obj()
+                        .set("pack", p.pack_id)
+                        .set("pack_label", p.pack_label)
+                        .set("pack_note", p.pack_note)
+                        .set("mode", p.mode)
+                        .set("tok_s_low", p.tok_s_low)
+                        .set("tok_s_high", p.tok_s_high)
+                        .set("tok_s_ceiling", p.tok_s_ceiling)
+                        .set("hit_rate", p.hit_rate)
+                        .set("experts_resident", p.experts_resident)
+                        .set("residency", p.residency)
+                        .set("vram_cache_gb", p.vram_cache_gib)
+                        .set("vram_needed_gb", p.vram_needed_gib)
+                        .set("ram_needed_gb", p.ram_needed_gib)
+                        .set("download_gb", p.download_gb)
+                        .set("prefill_8k_s", p.prefill_8k_s),
+                );
+            }
+            j
+        })
+        .collect();
+
+    Json::obj()
+        .set("tier", Json::obj().set("gpu_class", t.gpu_class).set("headline", t.headline).set("primary_target", t.primary_target))
+        .set("budget", b.to_json())
+        .set("warnings", warnings(hw, &b))
+        .set("models", list)
+        .set(
+            "estimate_note",
+            "Speeds come from LocalMaxxer's cost model, calibrated on real runs of the engine and scaled by your measured RAM, VRAM and PCIe speeds.",
+        )
+}
+
+pub fn simulate(vram: f64, ram: f64, gpu_bw: f64, ram_bw: f64, pcie: f64) -> String {
+    let b = Budget {
+        cpu_only: vram < 2.5,
+        usable_vram_gib: vram,
+        ram_total_gib: ram,
+        ram_budget_gib: (ram - RAM_RESERVED_GIB).max(2.0),
+        gpu_bw_gbs: gpu_bw,
+        ram_bw_gbs: ram_bw,
+        pcie_gbs: pcie,
+        measured: true,
+    };
+    let mut out = format!(
+        "Simulated PC: {vram:.1} GB usable VRAM ({gpu_bw:.0} GB/s), {ram:.0} GB RAM ({ram_bw:.0} GB/s, {:.1} GB for models), PCIe {pcie:.1} GB/s\n",
+        b.ram_budget_gib
+    );
+    for m in catalog::MODELS {
+        match best_plan(m, &b) {
+            Some(p) => out.push_str(&format!(
+                "  {:<18} {:<9} {:<15} {:>4.0}-{:<4.0} tok/s  experts on GPU {:>3.0}% (hits ~{:>2.0}%)  RAM {:>4.1} GB  8K paste ~{:.0}s\n",
+                m.name, p.pack_label, p.mode, p.tok_s_low, p.tok_s_high, p.residency * 100.0, p.hit_rate * 100.0, p.ram_needed_gib, p.prefill_8k_s
+            )),
+            None => out.push_str(&format!("  {:<18} does not fit\n", m.name)),
+        }
+    }
+    out
+}

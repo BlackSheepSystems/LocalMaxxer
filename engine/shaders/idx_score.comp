@@ -1,0 +1,47 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32 { uint v[]; };
+
+layout(push_constant) uniform P {
+    F32 iq;
+    U32 kblk;
+    F32 sc;
+    uint pos0;
+    uint nsel;
+    uint stride;
+    uint heads;
+    uint hd;
+    uint q_stride;
+} p;
+
+shared float q[512];
+
+void main() {
+    uint tk = gl_WorkGroupID.y;
+    uint pos = p.pos0 + tk;
+    uint cb = pos >> 2;
+    uint b0 = gl_WorkGroupID.x * 256u;
+    if (cb <= p.nsel || b0 >= cb) return;
+    uint lid = gl_LocalInvocationID.x;
+    uint nq = p.heads * p.hd;
+    for (uint i = lid; i < nq; i += 256u) q[i] = p.iq.v[tk * p.q_stride + i];
+    barrier();
+    uint b = b0 + lid;
+    if (b >= cb) return;
+    uint hw = p.hd / 2u;
+    float s = 0.0;
+    for (uint h = 0u; h < p.heads; h++) {
+        float dot = 0.0;
+        uint qo = h * p.hd;
+        for (uint i = 0u; i < hw; i++) {
+            vec2 k = unpackHalf2x16(p.kblk.v[b * hw + i]);
+            dot += q[qo + 2u * i] * k.x + q[qo + 2u * i + 1u] * k.y;
+        }
+        s += max(dot, 0.0);
+    }
+    p.sc.v[tk * p.stride + b] = s * inversesqrt(float(p.hd));
+}

@@ -2,7 +2,7 @@
   <img src="assets/hero.png" width="100%" alt="LocalMaxxer: Qwen 4 on your 8 GB GPU, with chat and code, PC Maxxer computer use, video generation and image generation">
 </p>
 
-<h1 align="center">LocalMaxxer: Run Qwen 4 on an 8 GB GPU at 70 tok/s</h1>
+<h1 align="center">LocalMaxxer: Run Qwen 4 On An 8 GB GPU At 70 tok/s</h1>
 
 <p align="center">
   <b>Qwen 4 runs at 70 tok/s output and 240 tok/s prompt prefill on an 8 GB GPU, and faster on bigger ones.</b><br>
@@ -10,83 +10,80 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/LocalMaxxer/LocalMaxxer/releases/latest"><img src="https://img.shields.io/github/v/release/LocalMaxxer/LocalMaxxer?label=release&color=ff6a14" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/engine-Rust-B7410E?logo=rust" alt="Rust engine">
   <img src="https://img.shields.io/badge/output-70%20tok%2Fs-ff6a14" alt="70 tokens per second output on a used $150 GPU">
   <img src="https://img.shields.io/badge/prefill-240%20tok%2Fs-ff6a14" alt="240 tokens per second prompt prefill on a used $150 GPU">
   <a href="https://x.com/LocalMaxxer"><img src="https://img.shields.io/badge/follow-%40LocalMaxxer-black?logo=x" alt="Follow @LocalMaxxer on X"></a>
-  <img src="https://img.shields.io/badge/GPU-AMD%20%7C%20NVIDIA-555" alt="AMD and NVIDIA GPUs">
-  <br>
-  <a href="#install"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Ii8%2BPC9zdmc%2B" alt="Windows 10 and 11"></a>
-  <a href="#build-on-macos"><img src="https://img.shields.io/badge/macOS-build%20from%20source-555?logo=apple&logoColor=white" alt="macOS, build from source"></a>
-  <a href="#linux"><img src="https://img.shields.io/badge/Linux-one--line%20install-FF6A14?logo=linux&logoColor=white" alt="Linux, one-line install"></a>
-  <img src="https://img.shields.io/badge/Qwen%204-35B--A3B-615CED" alt="Qwen 4 35B-A3B">
-  <img src="https://img.shields.io/badge/100%25-offline-2ea44f" alt="Runs fully offline">
-  <br>
-  <img src="https://img.shields.io/badge/VRAM-8%20GB-ff6a14" alt="Runs on an 8 GB GPU">
-  <img src="https://img.shields.io/badge/context-up%20to%201M%20tokens-ff6a14" alt="Context up to 1M tokens">
-  <img src="https://img.shields.io/badge/Vulkan-1.3-AC162C?logo=vulkan" alt="Vulkan 1.3">
-  <img src="https://img.shields.io/badge/engine-Rust-B7410E?logo=rust" alt="Rust engine">
-  <img src="https://img.shields.io/badge/app-Electron-47848F?logo=electron" alt="Electron app">
-  <img src="https://img.shields.io/badge/encryption-AES--256-2ea44f" alt="AES-256 encryption">
+  <img src="https://img.shields.io/badge/Qwen%204-35B-615CED" alt="Qwen 4 35B">
 </p>
 
 <p align="center">
   <img src="assets/screens/home.png" width="100%" alt="LocalMaxxer, ready for a new chat">
 </p>
 
+## Install
+
+### Ready Installers
+
+<table>
+<tr><th width="170" align="left">Operating&nbsp;system</th><th width="90" align="left">Size</th><th width="520" align="left">Install Instructions</th><th width="110" align="left">Download</th></tr>
+<tr><td><img src="assets/icons/windows.svg" height="16" alt="">&nbsp;<b>Windows</b></td><td>108&nbsp;MB</td><td>Windows 10 or 11. Open it, pick a folder and click <b>Install</b>. No admin rights needed.</td><td><a href="https://github.com/LocalMaxxer/LocalMaxxer/releases/latest/download/LocalMaxxer-Win64-Setup.exe">Download</a></td></tr>
+<tr><td><img src="assets/icons/linux.svg" height="16" alt="">&nbsp;<b>Linux</b></td><td>120&nbsp;MB</td><td>Open a terminal in your Downloads folder and run <code>sh&nbsp;LocalMaxxer-linux-x64.run</code></td><td><a href="https://github.com/LocalMaxxer/LocalMaxxer/releases/latest/download/LocalMaxxer-linux-x64.run">Download</a></td></tr>
+<tr><td><img src="assets/icons/apple.svg" height="16" alt="">&nbsp;<b>macOS</b></td><td>–</td><td>Not available yet. <a href="#build-on-macos">Build it from source</a> for now.</td><td>–</td></tr>
+</table>
+
+### Terminal Install
+
+<table>
+<tr><th width="170" align="left">Operating&nbsp;system</th><th width="720" align="left">One-shot install: paste it in PowerShell (Windows) or a terminal (Linux)</th></tr>
+<tr><td><img src="assets/icons/windows.svg" height="16" alt="">&nbsp;<b>Windows</b></td><td><code>irm https://github.com/LocalMaxxer/LocalMaxxer/raw/main/install.ps1 | iex</code></td></tr>
+<tr><td><img src="assets/icons/linux.svg" height="16" alt="">&nbsp;<b>Linux</b></td><td><code>curl -fsSL https://github.com/LocalMaxxer/LocalMaxxer/raw/main/install.sh | sh</code></td></tr>
+</table>
+
+### Uninstall
+
+<table>
+<tr><th width="170" align="left">Operating&nbsp;system</th><th width="720" align="left">Uninstall</th></tr>
+<tr><td><img src="assets/icons/windows.svg" height="16" alt="">&nbsp;<b>Windows</b></td><td>Windows Settings &gt; Apps &gt; LocalMaxxer &gt; <b>Uninstall</b>. It asks before it deletes your downloaded models and chats, so you can keep them for later.</td></tr>
+<tr><td><img src="assets/icons/linux.svg" height="16" alt="">&nbsp;<b>Linux</b></td><td>Run <code>sh ~/.local/share/LocalMaxxer/app/uninstall.sh</code> in a terminal.</td></tr>
+</table>
+
+### Minimum Requirements
+
+<table>
+<tr><th width="170" align="left">Requirement</th><th width="360" align="left">Minimum</th><th width="360" align="left">Ideal</th></tr>
+<tr><td><b>Graphics card</b></td><td>4 GB, NVIDIA or AMD</td><td>8 GB, NVIDIA or AMD</td></tr>
+<tr><td><b>RAM</b></td><td>8 GB</td><td>32 GB</td></tr>
+<tr><td><b>Image generation</b></td><td colspan="2">8 GB graphics card</td></tr>
+<tr><td><b>System</b></td><td colspan="2">64-bit Windows 10 or 11, or Linux (Ubuntu 22.04+, Debian 12+, Fedora 36+ or similar)</td></tr>
+<tr><td><b>CPU</b></td><td colspan="2">With AVX2: Intel Core 4th gen or newer, or any AMD Ryzen</td></tr>
+<tr><td><b>Storage</b></td><td colspan="2">An SSD with room for one model (5 to 49 GB)</td></tr>
+</table>
+
+## LocalMaxxer Speeds
+
+<table>
+<tr><th width="200" align="left">GPU</th><th width="120" align="left">VRAM</th><th width="160" align="left">Bandwidth</th><th width="140" align="left">Chat (tok/s)</th><th width="140" align="left">Agent (tok/s)</th><th width="140" align="left">Prefill (tok/s)</th></tr>
+<tr><td><b>RTX 3050</b></td><td>8 GB</td><td>224 GB/s</td><td>70</td><td>50</td><td>240</td></tr>
+<tr><td><b>RTX 4060</b></td><td>8 GB</td><td>272 GB/s</td><td>85</td><td>60</td><td>290</td></tr>
+<tr><td><b>RX 7600</b></td><td>8 GB</td><td>288 GB/s</td><td>90</td><td>65</td><td>310</td></tr>
+<tr><td><b>RTX 3060</b></td><td>12 GB</td><td>360 GB/s</td><td>115</td><td>80</td><td>390</td></tr>
+<tr><td><b>RTX 5060 Ti</b></td><td>16 GB</td><td>448 GB/s</td><td>140</td><td>100</td><td>480</td></tr>
+<tr><td><b>RX 7800 XT</b></td><td>16 GB</td><td>624 GB/s</td><td>195</td><td>140</td><td>670</td></tr>
+<tr><td><b>RTX 5070 Ti</b></td><td>16 GB</td><td>896 GB/s</td><td>280</td><td>200</td><td>960</td></tr>
+<tr><td><b>RTX 3090</b></td><td>24 GB</td><td>936 GB/s</td><td>295</td><td>210</td><td>1,000</td></tr>
+<tr><td><b>RX 7900 XTX</b></td><td>24 GB</td><td>960 GB/s</td><td>300</td><td>215</td><td>1,030</td></tr>
+<tr><td><b>RTX 4090</b></td><td>24 GB</td><td>1,008 GB/s</td><td>315</td><td>225</td><td>1,080</td></tr>
+<tr><td><b>RTX 5090</b></td><td>32 GB</td><td>1,792 GB/s</td><td>560</td><td>400</td><td>1,920</td></tr>
+</table>
+
+## Chat & Agent | Video Gen | Image Gen | PC Maxxer (Computer Use)
+
 <p align="center"><img src="assets/capabilities.png" width="100%" alt="What LocalMaxxer does on an 8 GB GPU: chat and agent at 70 tok/s, video generation written as code with narration, music and sound, image generation with Qwen-Image-2.1, and computer use with PC Maxxer"></p>
 
 <p align="center"><img src="assets/features.svg" width="100%" alt="Everything in LocalMaxxer: Qwen 4 at 70 tok/s, 240 tok/s prefill, runs on an 8 GB NVIDIA or AMD GPU, agent tools for files and the web, AES-256 privacy, and scheduled jobs"></p>
 
-## Install
-
-**Minimum:** 4 GB GPU + 8 GB RAM &nbsp;·&nbsp; **Ideal:** 8 GB GPU + 32 GB RAM &nbsp;·&nbsp; **Images:** 8 GB GPU
-
-### <img src="assets/icons/windows.svg" height="20" alt=""> Windows 10/11
-
-**Installer**
-
-<a href="https://github.com/LocalMaxxer/LocalMaxxer/releases/latest/download/LocalMaxxer-Win64-Setup.exe"><img src="https://img.shields.io/badge/download-LocalMaxxer--Win64--Setup.exe-0078D6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Ii8%2BPC9zdmc%2B" alt="Download LocalMaxxer-Win64-Setup.exe"></a>
-
-Download it, run it, pick a folder and the shortcuts you want, and click **Install**.
-
-**Or one-shot install (PowerShell)**
-
-```powershell
-irm https://raw.githubusercontent.com/LocalMaxxer/LocalMaxxer/main/install.ps1 | iex
-```
-
-Open PowerShell, paste this and press Enter. LocalMaxxer installs and opens by itself.
-
-### <img src="assets/icons/linux.svg" height="20" alt=""> Linux
-
-**Installer**
-
-<a href="https://github.com/LocalMaxxer/LocalMaxxer/releases/latest/download/LocalMaxxer-linux-x64.run"><img src="https://img.shields.io/badge/download-LocalMaxxer--linux--x64.run-FF6A14?logo=linux&logoColor=white" alt="Download LocalMaxxer-linux-x64.run"></a>
-
-1. Download it. It's one file with everything in it.
-2. Open your Downloads folder in Files, right-click an empty spot and pick **Open in Terminal**.
-3. Run this:
-
-```bash
-sh LocalMaxxer-linux-x64.run
-```
-
-It checks the file, installs LocalMaxxer for your user and opens it. You don't need root.
-
-**Or one-shot install (Terminal)**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/LocalMaxxer/LocalMaxxer/main/install.sh | sh
-```
-
-Open a terminal, paste this and press Enter. LocalMaxxer installs and opens by itself.
-
-### <img src="assets/icons/apple.svg" height="20" alt=""> macOS
-
-**Not available yet.** There's no Mac installer for now, so the only way to run LocalMaxxer on a Mac is to [build it from source](#build-on-macos).
-
-## PC Maxxer: Qwen 4 uses your computer
+## PC Maxxer: Qwen 4 Uses Your Computer
 
 <p align="center"><img src="assets/pc-maxxer.png" width="100%" alt="PC Maxxer: you ask out loud, and Qwen 4 opens Notepad and writes an article about making pizza dough at home while a small floating logo shows it's working"></p>
 
@@ -101,7 +98,7 @@ Inspired by ChatGPT Skydive, but local and free. Tell Qwen 4 what you want, and 
 
 **Needs:** Qwen 4 on Windows 10/11, Linux or macOS. On a Mac, macOS asks you once to allow LocalMaxxer under Accessibility, and the app shows you where. The voice version also needs a microphone and a Whisper voice model (Settings → Voice).
 
-## Qwen 4 makes videos by writing code
+## Qwen 4 Makes Videos By Writing Code
 
 <p align="center"><img src="assets/video-code.png" width="100%" alt="How Qwen 4 makes a video in LocalMaxxer: you describe it, Qwen 4 plans the shots and writes an animation program, LocalMaxxer renders every frame and synthesizes the music and sound effects, checks the layout, and saves an MP4"></p>
 
@@ -114,7 +111,7 @@ Most AI video tools run a video diffusion model. That needs a 24 to 80 GB GPU, t
 5. **It checks its own work.** The renderer looks for text running off the frame, text over faces, overlapping text, cut-off heads and frozen shots, and sends notes back. Qwen 4 fixes them and renders again before it answers you.
 6. **You edit by asking.** *"Make it 7 seconds"*, *"orange and black"*, *"add a VHS look"*, *"slow motion on the jump"*. Qwen 4 changes the script and renders again, keeping everything else.
 
-### The video skill
+### The Video Skill
 
 When you open the **Video** tab, Qwen 4 loads the video skill: a director's playbook for turning any topic into shots, plus an animation kit of 113 functions made for it.
 
@@ -133,7 +130,7 @@ When you open the **Video** tab, Qwen 4 loads the video skill: a director's play
 - **It's editable.** A change is one line in a script, not a fresh roll of the dice, and the `.js` file is yours to keep.
 - **It's repeatable.** Render the same script again and you get the same video.
 
-## One prompt. One 8 GB GPU. A whole 3D world.
+## One Prompt. One 8 GB GPU. A Whole 3D World.
 
 <p align="center">
   <img src="assets/voxel-world.gif" width="100%" alt="A Minecraft-style floating sky island that Qwen 4 built in three.js inside LocalMaxxer">
@@ -210,7 +207,7 @@ slowly. Make sure it runs with no errors.
 
 </details>
 
-## Get 70 tok/sec with Qwen on an 8GB GPU
+## Get 70 tok/sec With Qwen On An 8GB GPU
 
 <p align="center">
   <img src="assets/speed.svg" width="100%" alt="Qwen 4 writing code at about 60 tokens per second on an 8 GB GPU, replayed in real time">
@@ -220,26 +217,9 @@ That's a real recording, replayed at its original speed, on an 8 GB GPU. Qwen 4 
 
 <p align="center"><img src="assets/tables/table-speed.svg" width="100%" alt="Speed by RAM: 8 GB LFM2.5 about 80 tok/s; 16 GB Compact 2-bit 40 tok/s; 24 GB Standard 4-bit 70 tok/s output and 240 tok/s prefill; 32 GB Standard 4-bit or High 5-bit 70 tok/s output and 240 tok/s prefill; 64 GB any version up to 8-bit, 70 tok/s output and 240 tok/s prefill"></p>
 
-### LocalMaxxer speeds
-
-<table>
-<tr><th width="160" align="left">GPU</th><th width="95" align="left">VRAM</th><th width="125" align="left">Bandwidth</th><th width="108" align="left">Chat (tok/s)</th><th width="108" align="left">Agent (tok/s)</th><th width="108" align="left">Prefill (tok/s)</th></tr>
-<tr><td><b>RTX 3050</b></td><td>8 GB</td><td>224 GB/s</td><td>70</td><td>50</td><td>240</td></tr>
-<tr><td><b>RTX 4060</b></td><td>8 GB</td><td>272 GB/s</td><td>85</td><td>60</td><td>290</td></tr>
-<tr><td><b>RX 7600</b></td><td>8 GB</td><td>288 GB/s</td><td>90</td><td>65</td><td>310</td></tr>
-<tr><td><b>RTX 3060</b></td><td>12 GB</td><td>360 GB/s</td><td>115</td><td>80</td><td>390</td></tr>
-<tr><td><b>RTX 5060 Ti</b></td><td>16 GB</td><td>448 GB/s</td><td>140</td><td>100</td><td>480</td></tr>
-<tr><td><b>RX 7800 XT</b></td><td>16 GB</td><td>624 GB/s</td><td>195</td><td>140</td><td>670</td></tr>
-<tr><td><b>RTX 5070 Ti</b></td><td>16 GB</td><td>896 GB/s</td><td>280</td><td>200</td><td>960</td></tr>
-<tr><td><b>RTX 3090</b></td><td>24 GB</td><td>936 GB/s</td><td>295</td><td>210</td><td>1,000</td></tr>
-<tr><td><b>RX 7900 XTX</b></td><td>24 GB</td><td>960 GB/s</td><td>300</td><td>215</td><td>1,030</td></tr>
-<tr><td><b>RTX 4090</b></td><td>24 GB</td><td>1,008 GB/s</td><td>315</td><td>225</td><td>1,080</td></tr>
-<tr><td><b>RTX 5090</b></td><td>32 GB</td><td>1,792 GB/s</td><td>560</td><td>400</td><td>1,920</td></tr>
-</table>
-
 **Turbo mode** pushes coding even faster. A small drafter guesses several tokens ahead, and Qwen 4 checks them all in a single pass: **70 tok/s** on code on a used $150 GPU.
 
-## How to make it faster
+## How To Make It Faster
 
 LocalMaxxer reads a big model from your drive and your RAM, so the rest of your PC matters too. These six things help the most:
 
@@ -252,7 +232,7 @@ LocalMaxxer reads a big model from your drive and your RAM, so the rest of your 
 5. **Give it 2 minutes after switching models.** A new model keeps loading from your drive in the background for a minute or two after you pick it, and replies in that time are slower. Wait about 2 minutes before you judge its speed.
 6. **Keep the chat going.** The first reply is always the slowest, because LocalMaxxer is still working out which parts of the model your chat uses and moving them onto your GPU. Each reply after that is faster as the cache builds up.
 
-## Built For 8GB GPUs (Rust Engine + Electron Interface = 70 Tok on Qwen 4)
+## Built For 8GB GPUs (Rust Engine + Electron Interface = 70 Tok On Qwen 4)
 
 <p align="center">
   <img src="assets/vram-share.svg" width="100%" alt="35 percent of gaming PCs run on an 8 GB GPU, the most common size">
@@ -260,7 +240,7 @@ LocalMaxxer reads a big model from your drive and your RAM, so the rest of your 
 
 The AI world builds for 24 GB graphics cards that almost nobody owns. **LocalMaxxer is built for the card that's actually in your PC**, whether it's AMD or NVIDIA.
 
-## How it works
+## How It Works
 
 <p align="center">
   <img src="assets/how-it-works.svg" width="100%" alt="How LocalMaxxer fits a 35B model on an 8 GB GPU">
@@ -268,15 +248,15 @@ The AI world builds for 24 GB graphics cards that almost nobody owns. **LocalMax
 
 Qwen 4 has 35 billion parameters, but each token only needs about 3 billion of them. LocalMaxxer keeps the parts you use most on your GPU and runs the rest on your CPU at the same time. Its engine is written from scratch in Rust and Vulkan, so there's no CUDA, no ROCm, and no Python.
 
-### The full architecture
+### The Full Architecture
 
 <p align="center"><img src="assets/architecture.svg" width="100%" alt="LocalMaxxer architecture diagram"></p>
 
-### From 1 to 70 tok/s, one engine change at a time
+### From 1 To 70 tok/s, One Engine Change At A Time
 
 <p align="center"><img src="assets/speed-history.svg" width="100%" alt="Decode speed after each engine change, from 0.99 to 70 tokens per second"></p>
 
-## How is LocalMaxxer different from Ollama or LM Studio?
+## How Is LocalMaxxer Different From Ollama Or LM Studio?
 
 <p align="center"><img src="assets/compare.svg" width="100%" alt="Layer offloading puts whole layers on the GPU and the rest on the CPU, and they take turns. LocalMaxxer keeps every layer's hottest experts in VRAM and runs the cold ones on the CPU at the same time."></p>
 
@@ -303,9 +283,9 @@ Everything runs on your PC. There's no account, no subscription, and no cloud, a
 - **Three wrong PINs erase everything.** A panic button in Settings does the same instantly.
 - **Verified downloads:** every model file is checked against a pinned SHA-256 hash.
 
-## Everything LocalMaxxer can do
+## Everything LocalMaxxer Can Do
 
-### Models and speed
+### Models And Speed
 
 <p align="center"><img src="assets/tables/table-feat-models.svg" width="100%" alt="Qwen 4 35B-A3B in Compact 2-bit 23.4 GB, Standard 4-bit 32.9 GB, High 5-bit 42.4 GB and Near-lossless 8-bit 49 GB; LFM2.5 8B-A1B 5.2 GB for 8 GB of RAM; 70 tok/s output and 240 tok/s prefill on a used $150 GPU; 4K to 1M tokens of context; thinking levels with a thinking limit; maximum speed mode; idle auto-off"></p>
 
@@ -313,11 +293,11 @@ Everything runs on your PC. There's no account, no subscription, and no cloud, a
 
 <p align="center"><img src="assets/tables/table-feat-chat.svg" width="100%" alt="Live stats on every reply; code highlighting for C, C++, C#, Java, JavaScript, TypeScript, Rust, Go, Kotlin, Swift, PHP, Python, shell, PowerShell, SQL, HTML, CSS, JSON, YAML and TOML; copy, edit and retry; compact and continue; PDF, Word, Excel, PowerPoint, OpenDocument and text attachments read in full; Ctrl+K search"></p>
 
-### Agent tools
+### Agent Tools
 
 <p align="center"><img src="assets/tables/table-feat-agent.svg" width="100%" alt="Files, terminal, built-in browser, web search through DuckDuckGo, Bing or Brave with sources, automatic cookie pop-up handling, Quick, Balanced or Deep research limits, live preview, and Ask first or Bypass permissions"></p>
 
-### Images and video
+### Images And Video
 
 <p align="center"><img src="assets/tables/table-image-models.svg" width="100%" alt="Image model versions: 4-bit, 9.9 GB download, for 8 GB graphics cards; 8-bit, 13.3 GB download, for 12 GB graphics cards"></p>
 
@@ -327,15 +307,15 @@ Everything runs on your PC. There's no account, no subscription, and no cloud, a
 
 <p align="center"><img src="assets/tables/table-feat-jobs.svg" width="100%" alt="Scheduled jobs: daily, every N minutes, hours or days, monthly or once; every run saved as a chat; missed runs catch up within 6 hours; jobs can use files, the terminal and the web"></p>
 
-### Privacy and security
+### Privacy And Security
 
 <p align="center"><img src="assets/tables/table-feat-privacy.svg" width="100%" alt="Fully local with no account and no subscription; 4 to 8 digit PIN lock with AES-256-GCM encryption and scrypt; three wrong PINs or the panic button erase everything; every model file pinned to a Hugging Face commit and checked with SHA-256"></p>
 
-### Voice, downloads and updates
+### Voice, Downloads And Updates
 
 <p align="center"><img src="assets/tables/table-feat-more.svg" width="100%" alt="Offline Whisper voice typing in Base, Small or Large v3 Turbo; pausable, resumable downloads to any folder; one-click updates; dark and light themes, collapsible sidebar and a side panel with Tasks, Terminal, Browser and Context"></p>
 
-## Scans your hardware for compatibility
+## Scans Your Hardware For Compatibility
 
 <p align="center"><img src="assets/screens/onboarding-scan.png" width="100%" alt="LocalMaxxer checking which models a PC can run"></p>
 
@@ -343,7 +323,7 @@ On first launch, LocalMaxxer runs a quick check of your CPU, RAM and graphics ca
 
 <p align="center"><img src="assets/tables/table-scan.svg" width="100%" alt="What the scan measures and why"></p>
 
-## The right model, picked for you
+## The Right Model, Picked For You
 
 <p align="center"><img src="assets/screens/onboarding-models.png" width="100%" alt="Choosing a Qwen 4 version by RAM"></p>
 
@@ -351,13 +331,13 @@ Every Qwen 4 version is sorted by the RAM it needs. LocalMaxxer marks the one th
 
 <p align="center"><img src="assets/tables/table-models.svg" width="100%" alt="Model version and download size by RAM"></p>
 
-## Speed you can see
+## Speed You Can See
 
 <p align="center"><img src="assets/screens/chat-streaming.png" width="100%" alt="Qwen 4 streaming code at over 50 tokens per second"></p>
 
 Every reply shows its live speed and time to first token, and a context ring shows how much of the model's memory you've used. Code arrives highlighted and ready to copy. That's over 50 tok/s, captured mid-stream.
 
-## An agent that builds, runs and checks its own work
+## An Agent That Builds, Runs And Checks Its Own Work
 
 <p align="center"><img src="assets/screens/tools.png" width="100%" alt="Qwen 4 writing a file, running commands and checking its work"></p>
 
@@ -365,13 +345,13 @@ Turn on Tools and Qwen 4 stops just talking. It writes files, runs commands, ope
 
 <p align="center"><img src="assets/tables/table-tools.svg" width="100%" alt="Agent tools: files, terminal, browser, web search, preview"></p>
 
-## See what it built, instantly
+## See What It Built, Instantly
 
 <p align="center"><img src="assets/screens/voxel-app.png" width="100%" alt="The 3D world Qwen 4 built, previewed next to the chat"></p>
 
 Web pages, games and 3D scenes open in the side panel the moment they're written. You don't need to leave the app, start a server, or touch a terminal.
 
-## Make images on your PC
+## Make Images On Your PC
 
 <p align="center"><img src="assets/screens/image-retriever.png" width="70%" alt="A golden retriever puppy wearing tiny sunglasses on a beach at sunset, made by Qwen-Image-2.1 in LocalMaxxer"></p>
 
@@ -383,11 +363,11 @@ The image engine is written from scratch in Rust and Vulkan, like the chat engin
 
 <p align="center"><img src="assets/tables/table-image-models.svg" width="100%" alt="Image model versions: 4-bit, 9.9 GB download, for 8 GB graphics cards; 8-bit, 13.3 GB download, sharper, for 12 GB graphics cards"></p>
 
-## Make videos with Qwen 4
+## Make Videos With Qwen 4
 
 Open the **Video** tab and describe the video you want, like *"a 20 second YouTube Short about black holes"*. Qwen 4 writes it as code, LocalMaxxer renders every frame with music and sound effects and saves an MP4 in your **Videos** folder, and it plays right away in the side panel, where you can step through it frame by frame. Ask for changes in plain words and it renders again. [How it works](#qwen-4-makes-videos-by-writing-code).
 
-## Jobs: AI that works while you sleep
+## Jobs: AI That Works While You Sleep
 
 <p align="center"><img src="assets/screens/jobs.png" width="100%" alt="Scheduled jobs in LocalMaxxer"></p>
 
@@ -395,13 +375,13 @@ Give LocalMaxxer a prompt and a schedule, and it does the work on time, every ti
 
 <p align="center"><img src="assets/tables/table-jobs.svg" width="100%" alt="Example jobs and schedules"></p>
 
-## Talk instead of type
+## Talk Instead Of Type
 
 Voice typing runs fully offline, with a local speech model. Pick the size that fits your PC.
 
 <p align="center"><img src="assets/tables/table-voice.svg" width="100%" alt="Voice models: Whisper Base 148 MB, Small 488 MB, Large v3 Turbo 574 MB"></p>
 
-## Updates on your terms
+## Updates On Your Terms
 
 <p align="center"><img src="assets/screens/settings-about.png" width="100%" alt="About and updates in Settings"></p>
 
@@ -409,25 +389,25 @@ One button checks GitHub for a new version, and one more installs it. There are 
 
 ## FAQ
 
-### Can I run Qwen 4 on an 8GB GPU?
+### Can I Run Qwen 4 On An 8GB GPU?
 Yes. LocalMaxxer runs **Qwen 4 35B-A3B on an 8 GB GPU at 70 tokens per second**, measured on a used $150 card, and bigger GPUs run it faster. The model is a Mixture-of-Experts, so each token only uses about 3B of its 35B parameters. LocalMaxxer keeps the most-used experts in your 8 GB of VRAM and computes the rest on your CPU at the same time. This works on 8 GB cards like the RTX 4060, RTX 3060 Ti, RTX 5060 and Radeon RX 7600, including gaming laptops.
 
-### How fast is Qwen 4 on an 8GB GPU?
+### How Fast Is Qwen 4 On An 8GB GPU?
 With the Standard 4-bit version on an 8 GB GPU, LocalMaxxer generates **70 tokens per second** and reads prompts at **240 tokens per second** (prefill) on a used $150 card, and faster on bigger GPUs. The first token of a short prompt arrives in about one second. It holds its pace even at a 256K-token context.
 
-### How do I make LocalMaxxer faster?
+### How Do I Make LocalMaxxer Faster?
 Put the app and the model on an internal NVMe drive, close apps you don't need, leave Tools off, and use a smaller context like 32K. After switching models, give it about 2 minutes to load. The first reply is always the slowest, and replies get faster as you keep chatting. [All the tips](#how-to-make-it-faster).
 
-### How much RAM do I need to run Qwen 4 locally?
+### How Much RAM Do I Need To Run Qwen 4 Locally?
 **16 GB is enough** for the Compact 2-bit version, and 24 GB runs the Standard 4-bit version, which is the recommended one. With 32 GB you can use the High 5-bit version, and with 64 GB the Near-lossless 8-bit version. LocalMaxxer measures your RAM on first launch and picks the right version for you. With only 8 GB of RAM, it uses LFM2.5 8B-A1B instead.
 
-### Can I run Qwen 4 with 16GB of RAM?
+### Can I Run Qwen 4 With 16GB Of RAM?
 Yes. The **Compact 2-bit version (23.4 GB download)** is made for 16 GB PCs and runs at 40 tok/s on an 8 GB GPU. It's the most common PC setup, and LocalMaxxer is tuned for it.
 
-### Can I run Qwen 4 on a 24GB GPU like an RTX 3090 or RTX 4090?
+### Can I Run Qwen 4 On A 24GB GPU Like An RTX 3090 Or RTX 4090?
 Yes. LocalMaxxer sizes its expert cache to whatever VRAM you have. A 12, 16 or 24 GB card keeps more of the model on the GPU and runs faster than an 8 GB one. It's optimized for 8 GB and scales up from there.
 
-### How big is the Qwen 4 download?
+### How Big Is The Qwen 4 Download?
 - **Compact 2-bit:** 23.4 GB, for 16 GB of RAM
 - **Standard 4-bit:** 32.9 GB, for 24 GB of RAM (recommended)
 - **High 5-bit:** 42.4 GB, for 32 GB of RAM
@@ -435,93 +415,93 @@ Yes. LocalMaxxer sizes its expert cache to whatever VRAM you have. A 12, 16 or 2
 
 The LocalMaxxer app itself is about a 152 MB download, and the optional Turbo drafter is 790 MB. On a 100 Mbit/s connection, the Standard 4-bit version takes about 45 minutes.
 
-### How much VRAM does Qwen 4 35B need?
+### How Much VRAM Does Qwen 4 35B Need?
 Running the 4-bit model entirely on a GPU would take more than 33 GB of VRAM, which almost nobody has. LocalMaxxer needs **only 8 GB**: the dense layers and the hottest experts live in VRAM, and every other expert stays in system RAM, where your CPU computes it.
 
-### What is Qwen 4 35B-A3B?
+### What Is Qwen 4 35B-A3B?
 Qwen 4 35B-A3B is an open **Mixture-of-Experts (MoE)** language model with 35 billion parameters, about 3 billion of them active per token ("A3B"). It has 40 layers, each with 256 experts, of which every token uses 8 plus one shared expert. 30 of those layers use Gated DeltaNet and 10 use full attention, which keeps long contexts cheap. It's strong at code, chat and agent tasks.
 
-### What is a Mixture-of-Experts model, and why does it run well on small GPUs?
+### What Is A Mixture-of-Experts Model, And Why Does It Run Well On Small GPUs?
 A Mixture-of-Experts model splits each layer into many small "experts" and only runs a few of them for each token. So a 35B model only does the work of a ~3B model per token, but it needs room to store all 35B. LocalMaxxer solves the storage problem by keeping only the most-used experts on the GPU. That's why a 35B MoE runs well on an 8 GB card.
 
-### Is Qwen 4 good for coding?
+### Is Qwen 4 Good For Coding?
 Yes. In LocalMaxxer, Qwen 4 wrote a complete **330-line three.js Minecraft-style world from a single prompt** on an 8 GB GPU, writing code at 70 tok/s on a used $150 GPU. Turn on Tools and it can also write files, run them, read the errors and fix them.
 
-### Does LocalMaxxer work with NVIDIA, AMD and Intel GPUs?
+### Does LocalMaxxer Work With NVIDIA, AMD And Intel GPUs?
 LocalMaxxer runs on **Vulkan**, so it doesn't need CUDA or ROCm. It's built and benchmarked on AMD Radeon, and NVIDIA GeForce cards run through the same Vulkan path. You need a GPU with Vulkan 1.3 drivers.
 
-### What are the minimum requirements?
+### What Are The Minimum Requirements?
 - **Minimum:** a 4 GB GPU and 8 GB of RAM.
 - **Ideal:** an 8 GB GPU and 32 GB of RAM.
 
 You also need 64-bit Windows 10 or 11 or Linux (Ubuntu 22.04+, Debian 12+, Fedora 36+ or similar); a CPU with AVX2 (Intel Core 4th gen or newer, or any AMD Ryzen), and an SSD with room for one model (5–49 GB). On a Mac, LocalMaxxer can only be [built from source](#build-on-macos) for now.
 
-### Is LocalMaxxer free?
+### Is LocalMaxxer Free?
 Yes. LocalMaxxer is **free and open source**. There's no account, no subscription and no usage limit.
 
-### Does LocalMaxxer send my data anywhere?
+### Does LocalMaxxer Send My Data Anywhere?
 No. Chats, files and jobs stay on your PC, and there's no subscription. LocalMaxxer only goes online in four cases:
 - downloading a model from Hugging Face;
 - checking for updates when you click the button;
 - using web tools you've turned on;
 - loading anything a page you build pulls from the web.
 
-### Does Qwen 4 work offline in LocalMaxxer?
+### Does Qwen 4 Work Offline In LocalMaxxer?
 Yes. Once the model is downloaded, LocalMaxxer runs completely offline.
 
-### What is Turbo mode?
+### What Is Turbo Mode?
 Turbo is speculative decoding. A small drafter model guesses several tokens ahead, and Qwen 4 checks them all in one pass, keeping the ones that are right. On code, that lifts speed to 70 tok/s on a used $150 GPU. Turbo is an optional 790 MB download (the DFlash2 drafter from RadixArk on Hugging Face), and you can switch it on or off for each model.
 
-### How much context can I use?
+### How Much Context Can I Use?
 You can set the context from 4K up to 1M tokens, as far as your RAM allows. On an 8 GB GPU, LocalMaxxer holds its pace at 256K tokens and reads long prompts at over 150 tok/s.
 
-### Can I use LocalMaxxer on a gaming laptop?
+### Can I Use LocalMaxxer On A Gaming Laptop?
 Yes. Gaming laptops with an 8 GB GPU, like the RTX 4060 Laptop, one of the most common GPUs on Steam, are exactly what LocalMaxxer is built for. Plug in for the best speed.
 
-### Does LocalMaxxer run on macOS or Linux?
+### Does LocalMaxxer Run On macOS Or Linux?
 **Linux: yes.** One terminal command installs it, and it runs the same Rust + Vulkan engine as on Windows. **macOS: not available yet.** There's no Mac installer, so the only way is to [build it from source](#build-on-macos). Intel Macs build with a few Terminal commands. On Apple Silicon the engine's CPU kernels have to be ported from AVX2 first, and the [macOS build steps](#build-on-macos) include a Claude Code prompt that does it.
 
-### Which file types can I attach?
+### Which File Types Can I Attach?
 - **Documents:** PDF, Word (.docx), Excel (.xlsx, .xlsm), PowerPoint (.pptx) and OpenDocument (.odt).
 - **Text:** any text or code file.
 
-### Can a local AI search the web and do research?
+### Can A Local AI Search The Web And Do Research?
 Yes. Turn on Tools and Qwen 4 searches DuckDuckGo, Bing or Brave, opens the best results in a built-in browser, and answers with sources. Choose how far it digs in Settings: **Quick** (up to 4 lookups), **Balanced** (8) or **Deep** (16). A simple fact usually takes under a minute on an 8 GB GPU. The searches go straight from your PC to the search engine, with no middleman.
 
-### What is PC Maxxer?
+### What Is PC Maxxer?
 PC Maxxer is computer use built into LocalMaxxer, inspired by ChatGPT Skydive. Tell Qwen 4 what you want by voice or text, and it opens apps, clicks, types and fills things in on your PC while you watch. Turn on **PC Maxxer (Text)** in any chat, or click **PC Maxxer (Voice)** in the top bar and just talk. It runs fully on your PC, with no account and no usage limit.
 
-### Does PC Maxxer take screenshots of my screen?
+### Does PC Maxxer Take Screenshots Of My Screen?
 No. Its Rust engine asks the system's accessibility layer for the buttons, fields and text of the window you're using and gives Qwen 4 that list as text. Nothing is saved to disk. In voice mode, Whisper turns your speech into text on your PC, and the audio is dropped right after.
 
-### How do I stop PC Maxxer?
+### How Do I Stop PC Maxxer?
 Press **Esc** at any time, or hover the floating logo and click **Stop**. In voice mode, Stop also unloads the model to free your memory. PC Maxxer asks you first before anything that deletes, sends, posts, buys, installs or opens a command window, and it never types passwords.
 
-### Does PC Maxxer work on Linux or macOS?
+### Does PC Maxxer Work On Linux Or macOS?
 Yes. PC Maxxer works on Windows 10/11, Linux and macOS with Qwen 4. On a Mac, macOS asks you once to allow LocalMaxxer under **Accessibility** (and **Microphone** for voice), and LocalMaxxer shows you where to switch it on. On Linux it uses the accessibility bus that GNOME and KDE already run. On Wayland it clicks controls through accessibility, so it works best with buttons, menus and text fields. The voice version also needs a Whisper voice model (Settings → Voice).
 
-### Can LocalMaxxer run tasks on a schedule?
+### Can LocalMaxxer Run Tasks On A Schedule?
 Yes. **Jobs** run a prompt on a schedule: daily at set times on chosen days, every N minutes, hours or days, monthly, or once. Each run is saved as a chat, and jobs can use tools inside a folder you choose.
 
-### Where does LocalMaxxer store models and chats?
+### Where Does LocalMaxxer Store Models And Chats?
 Models go in `%LOCALAPPDATA%\LocalMaxxer\models` by default, and you can move them to any folder or drive in Settings. Chats and settings are in `%APPDATA%\LocalMaxxer`, encrypted if you set a PIN. On Linux, models go in `~/.local/share/LocalMaxxer/models` and chats and settings in `~/.config/LocalMaxxer`. On a Mac source build, models go in the `models` folder inside `LocalMaxxer-main`, and chats and settings in `~/Library/Application Support/LocalMaxxer`.
 
-### How do I install LocalMaxxer?
+### How Do I Install LocalMaxxer?
 - **Windows 10/11:** download and run [LocalMaxxer-Win64-Setup.exe](https://github.com/LocalMaxxer/LocalMaxxer/releases/latest/download/LocalMaxxer-Win64-Setup.exe), or open PowerShell and paste `irm https://raw.githubusercontent.com/LocalMaxxer/LocalMaxxer/main/install.ps1 | iex`. Neither needs admin rights.
 - **Linux:** open a terminal and paste `curl -fsSL https://raw.githubusercontent.com/LocalMaxxer/LocalMaxxer/main/install.sh | sh`. You don't need root. On Ubuntu 23.10 and newer it asks for your password once, to add the AppArmor rule the app's sandbox needs.
-- **Linux installer:** download [LocalMaxxer-linux-x64.run](https://github.com/LocalMaxxer/LocalMaxxer/releases/latest/download/LocalMaxxer-linux-x64.run) and run `sh LocalMaxxer-linux-x64.run` in a terminal ([steps](#linux)).
+- **Linux installer:** download [LocalMaxxer-linux-x64.run](https://github.com/LocalMaxxer/LocalMaxxer/releases/latest/download/LocalMaxxer-linux-x64.run) and run `sh LocalMaxxer-linux-x64.run` in a terminal ([steps](#install)).
 - **macOS:** there's no Mac installer yet. [Build it from source](#build-on-macos).
 
 LocalMaxxer then opens, scans your PC, and offers you the right model to download.
 
-### How do I uninstall LocalMaxxer?
+### How Do I Uninstall LocalMaxxer?
 - **Windows:** open **Windows Settings > Apps**, find LocalMaxxer and click *Uninstall*.
 - **Linux:** run `sh ~/.local/share/LocalMaxxer/app/uninstall.sh` in a terminal.
 - **macOS (source build):** delete the `LocalMaxxer-main` folder in your home folder (your models are inside it), and `~/Library/Application Support/LocalMaxxer` for chats and settings.
 
 The uninstaller asks before it deletes your downloaded models and chats, so you can keep them for a reinstall.
 
-### How do I update LocalMaxxer?
+### How Do I Update LocalMaxxer?
 On Windows, open **Settings > About & updates** and click *Check for updates*. On Linux, run the install command again. On a Mac, paste the step 2 commands from the [macOS build steps](#build-on-macos) again. Your models, chats and settings are kept.
 
 ## Get LocalMaxxer
@@ -548,9 +528,9 @@ curl -fsSL https://raw.githubusercontent.com/LocalMaxxer/LocalMaxxer/main/instal
 
 Paste it into PowerShell or a terminal. LocalMaxxer opens, scans your PC, and hands you the right model to download.
 
-## Build from source
+## Build From Source
 
-### <img src="assets/icons/windows.svg" height="20" alt=""> Build on Windows
+### <img src="assets/icons/windows.svg" height="20" alt=""> Build On Windows
 
 Install [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows), then paste this into PowerShell.
 
@@ -566,7 +546,7 @@ npm run build
 npx electron@45.4.1 .
 ```
 
-### <img src="assets/icons/apple.svg" height="20" alt=""> Build on macOS
+### <img src="assets/icons/apple.svg" height="20" alt=""> Build On macOS
 
 **Intel Mac (Terminal)**
 
@@ -608,7 +588,7 @@ Follow the macOS build steps in its README and install any tools that are missin
 Port the engine's x86 AVX2 kernels to Apple Silicon (NEON) so it builds, then open the app.
 ```
 
-### <img src="assets/icons/linux.svg" height="20" alt=""> Build on Linux
+### <img src="assets/icons/linux.svg" height="20" alt=""> Build On Linux
 
 Open a terminal, paste this and press Enter. It gets the build tools it needs, builds LocalMaxxer and installs it.
 
@@ -618,7 +598,7 @@ curl -fsSL https://raw.githubusercontent.com/LocalMaxxer/LocalMaxxer/main/instal
 
 
 
-## Watch LocalMaxxer in 69 seconds
+## Watch LocalMaxxer In 69 Seconds
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=gl0fQsKpvXM"><img src="assets/video.png" width="100%" alt="Watch the LocalMaxxer video on YouTube"></a>

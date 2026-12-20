@@ -13,7 +13,6 @@
   <a href="https://github.com/LocalMaxxer/LocalMaxxer/releases/latest"><img src="https://img.shields.io/github/v/release/LocalMaxxer/LocalMaxxer?label=release&color=ff6a14" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/output-70%20tok%2Fs-ff6a14" alt="70 tokens per second output on a used $150 GPU">
   <img src="https://img.shields.io/badge/prefill-240%20tok%2Fs-ff6a14" alt="240 tokens per second prompt prefill on a used $150 GPU">
-
   <a href="https://x.com/LocalMaxxer"><img src="https://img.shields.io/badge/follow-%40LocalMaxxer-black?logo=x" alt="Follow @LocalMaxxer on X"></a>
   <img src="https://img.shields.io/badge/GPU-AMD%20%7C%20NVIDIA-555" alt="AMD and NVIDIA GPUs">
   <br>

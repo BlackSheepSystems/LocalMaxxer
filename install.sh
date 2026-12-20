@@ -142,7 +142,7 @@ install_linux() {
   fi
 
   mkdir -p "$bin"
-  printf '#!/bin/sh\nexec "%s/localmaxxer"%s "$@"\n' "$dir" "$flags" >"$bin/localmaxxer"
+  printf '#!/bin/sh\nexec "%s/localmaxxer"%s ${DISPLAY:+--ozone-platform=x11} "$@"\n' "$dir" "$flags" >"$bin/localmaxxer"
   chmod 755 "$bin/localmaxxer"
   icons="$share/icons/hicolor/256x256/apps"
   apps="$share/applications"

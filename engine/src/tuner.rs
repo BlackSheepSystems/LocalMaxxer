@@ -349,7 +349,6 @@ pub fn recommend(hw: &HwReport, bench: Option<&BenchReport>) -> Json {
                 .set("short", m.short)
                 .set("maker", m.maker)
                 .set("released", m.released)
-                .set("license", m.license)
                 .set("context", m.context)
                 .set("blurb", m.blurb)
                 .set("aa_index", m.aa_index)
@@ -358,7 +357,7 @@ pub fn recommend(hw: &HwReport, bench: Option<&BenchReport>) -> Json {
                 .set("turbo", crate::runtime::drafter_dir(m.id).is_some())
                 .set("arch", m.arch)
                 .set("runs", crate::model::SUPPORTED.contains(&m.arch))
-            .set("tools", matches!(m.arch, "qwen4exp" | "qwen35moe" | "qwen3moe"))
+            .set("tools", matches!(m.arch, "qwen4exp" | "qwen35moe" | "qwen3moe" | "lfm2moe"))
                 .set("fits", p.is_some())
                 .set("best", Some(m.id) == best)
                 .set("fastest", Some(m.id) == fastest);

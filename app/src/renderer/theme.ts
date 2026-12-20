@@ -18,7 +18,9 @@ export function effectiveTheme(): 'dark' | 'light' {
 export function applyTheme(): void {
   const t = effectiveTheme();
   document.documentElement.dataset.theme = t;
-  void window.lmx.setTheme(t);
+  const css = getComputedStyle(document.documentElement);
+  const color = (name: string) => css.getPropertyValue(name).trim();
+  void window.lmx.setTheme({ bar: color('--sidebar'), symbols: color('--text-2'), back: color('--bg') });
   listeners.forEach((l) => l());
 }
 

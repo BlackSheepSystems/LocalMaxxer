@@ -76,7 +76,6 @@ pub struct Config {
     pub n_kv: usize,
     pub head_dim: usize,
     pub rope_dims: usize,
-    pub rope_base: f64,
     pub eps: f32,
     pub n_expert: usize,
     pub n_used: usize,
@@ -109,7 +108,6 @@ pub struct Config {
     pub rope_scale: f32,
     pub oai: bool,
     pub mla: Option<(usize, usize, usize)>,
-    pub rope_interleave: bool,
     pub gemma: bool,
     pub head_dims: Vec<usize>,
     pub rope_freqs_swa: Vec<f64>,
@@ -123,7 +121,6 @@ pub struct Model {
     pub cfg: Config,
     t: HashMap<String, W>,
     pub threads: usize,
-    pub arch: String,
     exp_bias: Vec<Option<Vec<f32>>>,
     router_bias: Vec<Option<Vec<f32>>>,
     router_scale: Vec<Option<Vec<f32>>>,
@@ -167,6 +164,11 @@ impl Model {
                 t.insert(ti.name.clone(), W { ptr, ty: ti.ggml_type, cols, rows, row_bytes, grp: 0, gstride: 0 });
             }
             maps.push(map);
+        }
+        for name in ["per_layer_token_embd.weight", "token_embd.weight"] {
+            if let Some(w) = t.get(name) {
+                crate::os::random_access(&[w.bytes()]);
+            }
         }
         let mut owned: Vec<Vec<u8>> = Vec::new();
         if plain {
@@ -274,7 +276,6 @@ impl Model {
             n_kv: kv_heads.iter().copied().max().unwrap_or(0),
             head_dim,
             rope_dims: opt("rope.dimension_count", head_dim)?,
-            rope_base,
             eps: meta.get(&format!("{a}.attention.layer_norm_rms_epsilon")).and_then(|v| v.as_f64()).unwrap_or(1e-6) as f32,
             n_expert: meta_u(meta, a, "expert_count")?,
             n_used: meta_u(meta, a, "expert_used_count")?,
@@ -314,14 +315,13 @@ impl Model {
             } else {
                 None
             },
-            rope_interleave: a == "deepseek2",
             gemma: a == "gemma4",
             head_dims,
             rope_freqs_swa,
             softcap: meta.get(&format!("{a}.final_logit_softcapping")).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
             embed_scale: if a == "gemma4" { bf16_round((hidden as f32).sqrt()) } else { 1.0 },
         };
-        Ok(Model { _maps: maps, _owned: owned, cfg, t, threads: threads.max(1), arch, exp_bias, router_bias, router_scale, exp_scale })
+        Ok(Model { _maps: maps, _owned: owned, cfg, t, threads: threads.max(1), exp_bias, router_bias, router_scale, exp_scale })
     }
 
     pub fn attach(&mut self, path: &Path) -> Result<usize, String> {
@@ -359,6 +359,19 @@ impl Model {
         self.t.iter()
     }
 
+    pub fn release_mapped(&self, w: &W) {
+        let b = w.bytes();
+        let (s, e) = (b.as_ptr() as usize, b.as_ptr() as usize + b.len());
+        let mapped = self._maps.iter().any(|m| {
+            let mb = m.bytes();
+            let ms = mb.as_ptr() as usize;
+            s >= ms && e <= ms + mb.len()
+        });
+        if mapped {
+            crate::os::release(&[b]);
+        }
+    }
+
     pub fn embed(&self, tok: u32) -> Vec<f32> {
         let mut e = vec![0f32; self.cfg.hidden];
         self.w("token_embd.weight").row_into(tok as usize, &mut e);
@@ -366,6 +379,15 @@ impl Model {
             e.iter_mut().for_each(|v| *v *= self.cfg.embed_scale);
         }
         e
+    }
+
+    pub fn prefetch_embed(&self, toks: &[u32]) {
+        if cfg!(windows) || toks.len() < 2 {
+            return;
+        }
+        let w = self.w("token_embd.weight");
+        let parts: Vec<&[u8]> = toks.iter().filter(|&&t| (t as usize) < w.rows).map(|&t| w.row(t as usize)).collect();
+        crate::os::prefetch(&parts);
     }
 
     pub fn softcap(&self, logits: &mut [f32]) {
@@ -402,12 +424,21 @@ impl Model {
         let per = nh * dim;
         let mut e = vec![0f32; toks.len() * per];
         let ptr = OutPtr(e.as_mut_ptr());
+        let rows: Vec<usize> = (0..toks.len() * nh)
+            .map(|task| {
+                let (t, g) = (task / nh, task % nh);
+                let xv = if g < nh / 2 { keys[t].0 } else { keys[t].1 };
+                ((xv % c.ple_mod[g]) + c.ple_off[g]) as usize
+            })
+            .collect();
+        if !cfg!(windows) {
+            let parts: Vec<&[u8]> = rows.iter().map(|&r| table.row(r)).collect();
+            crate::os::prefetch(&parts);
+        }
         pool::get().run(toks.len() * nh, |task| {
             let (t, g) = (task / nh, task % nh);
-            let xv = if g < nh / 2 { keys[t].0 } else { keys[t].1 };
-            let row = (xv % c.ple_mod[g]) + c.ple_off[g];
             let mut tmp = vec![0f32; dim];
-            table.row_into(row as usize, &mut tmp);
+            table.row_into(rows[task], &mut tmp);
             for (i, v) in tmp.into_iter().enumerate() {
                 unsafe { ptr.write(t * per + g * dim + i, v) };
             }

@@ -191,6 +191,8 @@ impl Gpu {
             ("moe_combine", MOE_COMBINE),
             ("moe1_gu", MOE1_GU),
             ("moe1_down", MOE1_DOWN),
+            ("moe1_gux", MOE1_GUX),
+            ("moe1_dnx", MOE1_DNX),
             ("attn_dec", ATTN_DEC),
             ("attn_comb", ATTN_COMB),
             ("idx_prep", IDX_PREP),
@@ -205,6 +207,7 @@ impl Gpu {
             ("mvn", MVN),
             ("waitf", WAITF),
             ("mvr_q8", MVR_Q8),
+            ("mvr_q8x", MVR_Q8X),
             ("mvr_q4k", MVR_Q4K),
             ("mvs_q8", MVS_Q8),
             ("mvs_q4k", MVS_Q4K),
@@ -254,7 +257,7 @@ impl Gpu {
         Ok(g)
     }
 
-    fn add_pipeline(&mut self, name: &'static str, spv: &[u8]) -> Result<(), String> {
+    pub fn add_pipeline(&mut self, name: &'static str, spv: &[u8]) -> Result<(), String> {
         let words: Vec<u32> = spv.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         unsafe {
             let sm = self.dev.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None).map_err(|e| e.to_string())?;
@@ -777,6 +780,8 @@ impl RawOut {
     }
 }
 
+pub static MVX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub fn mv(g: &mut Gpu, w: &GpuWeight, x: u64, y: u64, first_row: usize, rows: usize, accumulate: bool, alpha: f32) {
     static OLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let q = matches!(w.kind, "mv_q8" | "mv_q4k");
@@ -785,6 +790,8 @@ pub fn mv(g: &mut Gpu, w: &GpuWeight, x: u64, y: u64, first_row: usize, rows: us
         g.dispatch(w.kind, &push, rows as u32);
     } else if w.cols <= 512 {
         g.dispatch(if w.kind == "mv_q8" { "mvs_q8" } else { "mvs_q4k" }, &push.u32(rows as u32), rows.div_ceil(8) as u32);
+    } else if rows >= 2048 && w.kind == "mv_q8" && w.cols <= 4096 && w.cols % 32 == 0 && w.qs % 16 == 0 && MVX.load(std::sync::atomic::Ordering::Relaxed) {
+        g.dispatch("mvr_q8x", &push.u32(rows as u32), rows.div_ceil(64) as u32);
     } else if rows >= 2048 {
         g.dispatch(if w.kind == "mv_q8" { "mvr_q8" } else { "mvr_q4k" }, &push.u32(rows as u32), rows.div_ceil(8) as u32);
     } else {
@@ -802,6 +809,7 @@ fn kind_id(kind: &str) -> u32 {
         "mv_q8" => 0,
         "mv_bf16" => 1,
         "mv_f32" => 2,
+        "mv_q40" => 4,
         _ => 3,
     }
 }
@@ -833,7 +841,47 @@ pub fn mm_int8(g: &mut Gpu, w: &GpuWeight, x: u64, y: u64, n: usize, x_stride: u
     true
 }
 
+pub fn mm_tiled(g: &mut Gpu, w: &GpuWeight, x: u64, y: u64, n: usize, x_stride: usize, y_stride: usize, accumulate: bool) {
+    let push = Push::new()
+        .addr(w.qs)
+        .addr(w.sc)
+        .addr(x)
+        .addr(y)
+        .u32(w.cols as u32)
+        .u32(w.rows as u32)
+        .u32(n as u32)
+        .u32(x_stride as u32)
+        .u32(y_stride as u32)
+        .u32(kind_id(w.kind))
+        .u32(accumulate as u32)
+        .f32(1.0);
+    let (gx, gy) = (w.rows.div_ceil(64), n.div_ceil(64));
+    let mut y0 = 0usize;
+    while y0 < gy {
+        let cnt = (gy - y0).min(65535);
+        let p = Push::new()
+            .addr(w.qs)
+            .addr(w.sc)
+            .addr(x + (y0 * 64 * x_stride * 4) as u64)
+            .addr(y + (y0 * 64 * y_stride * 4) as u64)
+            .u32(w.cols as u32)
+            .u32(w.rows as u32)
+            .u32((n - y0 * 64).min(cnt * 64) as u32)
+            .u32(x_stride as u32)
+            .u32(y_stride as u32)
+            .u32(kind_id(w.kind))
+            .u32(accumulate as u32)
+            .f32(1.0);
+        g.dispatch2("mm", if y0 == 0 && cnt == gy { &push } else { &p }, gx as u32, cnt as u32);
+        y0 += cnt;
+    }
+}
+
 pub fn mm(g: &mut Gpu, w: &GpuWeight, x: u64, y: u64, n: usize, x_stride: usize) {
+    if w.kind == "mv_q40" {
+        mm_tiled(g, w, x, y, n, x_stride, w.rows, false);
+        return;
+    }
     if n == 1 {
         mv(g, w, x, y, 0, w.rows, false, 1.0);
         return;

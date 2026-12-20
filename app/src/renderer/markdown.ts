@@ -90,12 +90,18 @@ export function renderMarkdown(src: string): DocumentFragment {
   };
   while (i < lines.length) {
     const line = lines[i];
-    if (line.startsWith('```')) {
+    const fence = /^(\s*)```/.exec(line);
+    if (fence) {
       flush();
-      const lang = line.slice(3).trim();
+      const lang = line.trim().slice(3).trim();
       const body: string[] = [];
+      const pad = fence[1].length;
       i++;
-      while (i < lines.length && !lines[i].startsWith('```')) body.push(lines[i++]);
+      while (i < lines.length && !/^\s*```/.test(lines[i])) {
+        const b = lines[i++];
+        const lead = /^\s*/.exec(b)?.[0].length ?? 0;
+        body.push(b.slice(Math.min(pad, lead)));
+      }
       i++;
       const code = body.join('\n');
       frag.appendChild(
@@ -143,21 +149,44 @@ export function renderMarkdown(src: string): DocumentFragment {
       flush();
       const ordered = /^\s*\d+[.)]/.test(line);
       const list = h(ordered ? 'ol' : 'ul', null);
-      while (i < lines.length && (/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && list.lastElementChild))) {
+      const startOf = (l: string) => Number(/^\s*(\d+)[.)]/.exec(l)?.[1] ?? '1');
+      if (ordered && startOf(line) !== 1) list.setAttribute('start', String(startOf(line)));
+      const isItem = (l: string) => /^\s*([-*+]|\d+[.)])\s+/.test(l);
+      const sameKind = (l: string) => /^\s{2,}/.test(l) || ordered === /^\s*\d+[.)]/.test(l);
+      let gap = false;
+      while (i < lines.length) {
         const l = lines[i];
-        if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
+        if (l.trim() === '') {
+          let j = i;
+          while (j < lines.length && lines[j].trim() === '') j++;
+          if (j < lines.length && list.lastElementChild && ((isItem(lines[j]) && sameKind(lines[j])) || /^\s{2,}\S/.test(lines[j]))) {
+            i = j;
+            gap = true;
+            continue;
+          }
+          break;
+        }
+        if (/^\s*```/.test(l)) break;
+        if (isItem(l)) {
           const nested = /^\s{2,}/.test(l) && list.lastElementChild;
+          if (!nested && !sameKind(l)) break;
           const item = h('li', null, ...inline(l.replace(/^\s*([-*+]|\d+[.)])\s+/, '')));
           if (nested) {
             const parent = list.lastElementChild as HTMLElement;
             let sub = parent.querySelector(':scope > ul, :scope > ol');
             if (!sub) {
               sub = h(/^\s*\d+[.)]/.test(l) ? 'ol' : 'ul', null);
+              if (/^\s*\d+[.)]/.test(l) && startOf(l) !== 1) sub.setAttribute('start', String(startOf(l)));
               parent.appendChild(sub);
             }
             sub.appendChild(item);
           } else list.appendChild(item);
-        } else (list.lastElementChild as HTMLElement).append(' ', ...inline(l.trim()));
+        } else if (/^\s{2,}\S/.test(l) && list.lastElementChild) {
+          const last = list.lastElementChild as HTMLElement;
+          if (gap) last.append(h('br', null), ...inline(l.trim()));
+          else last.append(' ', ...inline(l.trim()));
+        } else break;
+        gap = false;
         i++;
       }
       frag.appendChild(list);

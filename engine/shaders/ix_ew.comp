@@ -1,0 +1,51 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 x;
+    F32 y;
+    F32 g;
+    uint n;
+    uint dim;
+    uint op;
+    float alpha;
+} p;
+
+float silu(float v) { return v / (1.0 + exp(-v)); }
+
+float th(float v) { return tanh(clamp(v, -15.0, 15.0)); }
+
+void main() {
+    uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 256u + gl_LocalInvocationID.x;
+    if (i >= p.n) return;
+    if (p.op == 0u) {
+        uint t = i / p.dim;
+        uint c = i % p.dim;
+        float a = p.x.v[t * 2u * p.dim + c];
+        float b = p.x.v[t * 2u * p.dim + p.dim + c];
+        p.y.v[i] = silu(a) * b;
+    } else if (p.op == 1u) {
+        p.x.v[i] += th(p.g.v[i % p.dim]) * p.y.v[i];
+    } else if (p.op == 2u) {
+        p.x.v[i] += p.y.v[i];
+    } else if (p.op == 3u) {
+        float a = p.x.v[i];
+        p.x.v[i] = 0.5 * a * (1.0 + th(0.7978845608 * (a + 0.044715 * a * a * a)));
+    } else if (p.op == 4u) {
+        p.x.v[i] += p.g.v[i % p.dim];
+    } else if (p.op == 5u) {
+        p.x.v[i] *= p.alpha;
+    } else if (p.op == 6u) {
+        p.y.v[i] = p.x.v[i];
+    } else if (p.op == 7u) {
+        p.x.v[i] = silu(p.x.v[i]);
+    } else if (p.op == 8u) {
+        p.y.v[i] = silu(p.x.v[i]) * p.g.v[i];
+    } else if (p.op == 9u) {
+        p.x.v[i] = clamp(p.x.v[i], -1.0, 1.0);
+    }
+}

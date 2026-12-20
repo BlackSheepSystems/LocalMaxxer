@@ -27,10 +27,9 @@ extern "C" {
 
 const PROT_READ: c_int = 1;
 const MAP_PRIVATE: c_int = 2;
+const MADV_RANDOM: c_int = 1;
 const MADV_WILLNEED: c_int = 3;
 const MADV_DONTNEED: c_int = 4;
-#[cfg(target_os = "linux")]
-const MADV_COLD: c_int = 20;
 const RTLD_NOW: c_int = 2;
 #[cfg(target_os = "macos")]
 const SC_PAGESIZE: c_int = 29;
@@ -102,12 +101,17 @@ pub fn release(parts: &[&[u8]]) {
         let start = (p.as_ptr() as usize + pg - 1) & !(pg - 1);
         let end = (p.as_ptr() as usize + p.len()) & !(pg - 1);
         if end > start {
-            #[cfg(target_os = "linux")]
-            unsafe {
-                madvise(start as *mut c_void, end - start, MADV_COLD)
-            };
             unsafe { madvise(start as *mut c_void, end - start, MADV_DONTNEED) };
         }
+    }
+}
+
+pub fn random_access(parts: &[&[u8]]) {
+    let pg = page();
+    for p in parts.iter().filter(|p| !p.is_empty()) {
+        let start = p.as_ptr() as usize & !(pg - 1);
+        let end = p.as_ptr() as usize + p.len();
+        unsafe { madvise(start as *mut c_void, end - start, MADV_RANDOM) };
     }
 }
 
@@ -128,11 +132,45 @@ pub fn below_normal_process() {
     unsafe { setpriority(0, 0, 10) };
 }
 
+pub struct PerfHold(Option<std::process::Child>);
+
+#[cfg(target_os = "linux")]
+pub fn perf_hold() -> PerfHold {
+    use std::process::{Command, Stdio};
+    if std::env::var("LMX_NOPERF").is_ok() {
+        return PerfHold(None);
+    }
+    let child = Command::new("powerprofilesctl")
+        .args(["launch", "--profile", "performance", "--reason", "Generating a reply", "--appid", "LocalMaxxer", "cat"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok();
+    PerfHold(child)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn perf_hold() -> PerfHold {
+    PerfHold(None)
+}
+
+impl Drop for PerfHold {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            drop(c.stdin.take());
+            std::thread::spawn(move || {
+                let _ = c.wait();
+            });
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub fn background_priority() {
     unsafe {
         setpriority(0, 0, 15);
-        syscall(if cfg!(target_arch = "aarch64") { 30 } else { 251 }, 1 as c_int, 0 as c_int, (3 << 13) as c_int);
+        syscall(if cfg!(target_arch = "aarch64") { 30 } else { 251 }, 1 as c_int, 0 as c_int, ((2 << 13) | 7) as c_int);
     }
 }
 

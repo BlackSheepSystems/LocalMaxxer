@@ -76,11 +76,14 @@ const ICONS: Record<string, string[]> = {
   trash: ['M5 7h14', 'M10 7V5h4v2', 'M7 7l1 12h8l1-12'],
   gauge: ['M4 15a8 8 0 1 1 16 0', 'M12 15l4-5', 'M12 15h.01'],
   layers: ['M12 3 3 8l9 5 9-5z', 'M3 13l9 5 9-5'],
-  sun: ['M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z', 'M12 2v2', 'M12 20v2', 'M4.9 4.9l1.4 1.4', 'M17.7 17.7l1.4 1.4', 'M2 12h2', 'M20 12h2', 'M4.9 19.1l1.4-1.4', 'M17.7 6.3l1.4-1.4'],
-  moon: ['M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z'],
   mic: ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M5 11a7 7 0 0 0 14 0', 'M12 18v3'],
   folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
   pause: ['M9 6v12', 'M15 6v12'],
+  tall: ['M7 3h10v18H7z'],
+  wide: ['M3 7h18v10H3z'],
+  square: ['M5 5h14v14H5z'],
+  sound: ['M4 9h4l5-4v14l-5-4H4z', 'M16 9a4 4 0 0 1 0 6', 'M18.5 6.5a8 8 0 0 1 0 11'],
+  mute: ['M4 9h4l5-4v14l-5-4H4z', 'M16 9l5 6', 'M21 9l-5 6'],
   power: ['M12 3v8', 'M6.3 7.3a8 8 0 1 0 11.4 0'],
   copy: ['M9 9h10v11H9z', 'M5 15V4h10'],
   edit: ['M4 20h4L19 9l-4-4L4 16z', 'M13.5 6.5l4 4'],
@@ -94,6 +97,11 @@ const ICONS: Record<string, string[]> = {
   memory: ['M5 7h14v10H5z', 'M8 7V4M12 7V4M16 7V4M8 20v-3M12 20v-3M16 20v-3'],
   palette: ['M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.6-1-2.6 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4C21 6.5 17 3 12 3z', 'M7.5 11.5h.01M10 7.5h.01M14.5 7.5h.01'],
   chats: ['M4 5h12v9H8l-4 3z', 'M16 9h4v9l-3-2h-6v-2'],
+  film: ['M4 5h16v14H4z', 'M8 5v14M16 5v14', 'M4 9h4M4 15h4M16 9h4M16 15h4'],
+  play: ['M8 5.5v13l10.5-6.5z'],
+  stepback: ['M7 6v12', 'M18 6l-8 6 8 6z'],
+  stepfwd: ['M17 6v12', 'M6 6l8 6-8 6z'],
+  repeat: ['M17 3l3 3-3 3', 'M4 11V9a3 3 0 0 1 3-3h13', 'M7 21l-3-3 3-3', 'M20 13v2a3 3 0 0 1-3 3H4'],
 };
 
 export function icon(name: keyof typeof ICONS | string, size = 18): SVGElement {
@@ -125,6 +133,21 @@ export function logo(size = 32): SVGElement {
   return s;
 }
 
+export function pcMark(size = 18): SVGElement {
+  const s = svgEl('svg', { viewBox: '0 0 24 24', width: size, height: size, class: 'pc-mark', 'aria-hidden': 'true' });
+  s.appendChild(svgEl('rect', { x: 2, y: 3.5, width: 20, height: 13.5, rx: 2.6, fill: '#ff6a14' }));
+  s.appendChild(svgEl('path', { d: 'M8 21h8M12 17v4', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
+  s.appendChild(svgEl('path', { d: 'M16.05 6.2L12.62 14.3L11.69 10.56L7.95 11.48Z', fill: '#141413', stroke: '#141413', 'stroke-width': 1.1, 'stroke-linejoin': 'round' }));
+  return s;
+}
+
+export function themeMark(dark: boolean, size = 16): SVGElement {
+  const s = svgEl('svg', { viewBox: '0 0 24 24', width: size, height: size, class: 'icon', 'aria-hidden': 'true' });
+  s.appendChild(svgEl('circle', { cx: 12, cy: 12, r: 8.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8 }));
+  s.appendChild(svgEl('path', { d: `M12 3.4a8.6 8.6 0 0 ${dark ? 1 : 0} 0 17.2z`, fill: 'currentColor' }));
+  return s;
+}
+
 export function fmt(n: number | null | undefined, digits = 0): string {
   if (n === null || n === undefined || !isFinite(n)) return '—';
   return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -132,4 +155,25 @@ export function fmt(n: number | null | undefined, digits = 0): string {
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+export function fitRow(row: HTMLElement, also?: HTMLElement): () => void {
+  const steps = ['fit-1', 'fit-2', 'fit-3', 'fit-4', 'fit-5', 'fit-6'];
+  const tight = () =>
+    [row, ...row.querySelectorAll<HTMLElement>('.vid-opts')].some((box) => {
+      const edge = box.getBoundingClientRect().right + 0.5;
+      return Array.from(box.children).some((c) => (c as HTMLElement).offsetParent !== null && c.getBoundingClientRect().right > edge);
+    });
+  const fit = () => {
+    if (!row.offsetParent) return;
+    row.classList.remove(...steps);
+    for (const s of steps) {
+      if (!tight()) break;
+      row.classList.add(s);
+    }
+  };
+  const ro = new ResizeObserver(fit);
+  ro.observe(row);
+  if (also) ro.observe(also);
+  return fit;
 }

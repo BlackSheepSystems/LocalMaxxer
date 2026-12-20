@@ -5,16 +5,17 @@ export interface Tier {
   ram: number;
   title: string;
   picks: [string, string | null][];
+  image: string;
 }
 
 export function tiers(): Tier[] {
   const lfm = variantsOf('lfm2.5-8b-a1b').find((x) => x.status === 'done')?.variant ?? 'LiquidAI-Q4_K_M';
   return [
-    { ram: 64, title: '64 GB RAM', picks: [['qwen4-35b-a3b', 'q8_0'], ['lfm2.5-8b-a1b', lfm]] },
-    { ram: 32, title: '32 GB RAM', picks: [['qwen4-35b-a3b', 'ud_q5_k_m'], ['lfm2.5-8b-a1b', lfm]] },
-    { ram: 24, title: '24 GB RAM', picks: [['qwen4-35b-a3b', 'q4_k_m'], ['lfm2.5-8b-a1b', lfm]] },
-    { ram: 16, title: '16 GB RAM', picks: [['qwen4-35b-a3b', 'ud_iq2_xxs'], ['lfm2.5-8b-a1b', lfm]] },
-    { ram: 8, title: '8 GB RAM', picks: [['lfm2.5-8b-a1b', lfm]] },
+    { ram: 64, title: '64 GB RAM', picks: [['qwen4-35b-a3b', 'q8_0'], ['lfm2.5-8b-a1b', lfm]], image: 'dit-q8' },
+    { ram: 32, title: '32 GB RAM', picks: [['qwen4-35b-a3b', 'ud_q5_k_m'], ['lfm2.5-8b-a1b', lfm]], image: 'dit-q8' },
+    { ram: 24, title: '24 GB RAM', picks: [['qwen4-35b-a3b', 'q4_k_m'], ['lfm2.5-8b-a1b', lfm]], image: 'dit' },
+    { ram: 16, title: '16 GB RAM', picks: [['qwen4-35b-a3b', 'ud_iq2_xxs'], ['lfm2.5-8b-a1b', lfm]], image: 'dit' },
+    { ram: 8, title: '8 GB RAM', picks: [['lfm2.5-8b-a1b', lfm]], image: 'dit' },
   ];
 }
 
@@ -35,11 +36,6 @@ export function withBits(name: string, variant: string | null | undefined): stri
 
 export function myTier(ramGb: number): number {
   return tiers().find((t) => ramGb + 1 >= t.ram)?.ram ?? 8;
-}
-
-export function osName(): string {
-  const p = window.lmx.platform;
-  return p === 'darwin' ? 'macOS' : p === 'win32' ? 'Windows' : 'Linux';
 }
 
 export function demoHw(hw: HwReport): HwReport {

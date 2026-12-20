@@ -2,8 +2,9 @@ import { Bench, HwReport, ModelRec, Plan, request } from './api.js';
 import { clear, fmt, h, icon, logo, sleep } from './dom.js';
 import { downloadPanel, variantsOf } from './downloads.js';
 import { setupPin } from './lock.js';
+import { IMAGE_VARIANTS, imageSize, startImageDownload } from './images.js';
 import { setThemePref, effectiveTheme } from './theme.js';
-import { demoHw, demoPlan, myTier, needRam, osName, tiers } from './tiers.js';
+import { demoHw, demoPlan, myTier, needRam, tiers } from './tiers.js';
 import * as store from './store.js';
 
 export interface OnboardResult {
@@ -46,14 +47,13 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
         h('h1', { class: 'hero-title' }, 'Welcome to LocalMaxxer'),
         h('p', { class: 'lead' },
           'Run large AI models privately on the PC you already have. LocalMaxxer is tuned for the most common setup — an 8GB graphics card and 16GB of RAM — and adapts to yours.'),
-        h('div', { class: 'os-chip' }, icon('cpu', 14), `${osName()} detected`),
         h('div', { class: 'feature-row' },
-          feature('gpu', 'Built for 8GB GPUs', 'Hot experts on your GPU, the rest streamed smartly from RAM.'),
-          feature('gauge', 'Measured, not guessed', 'We benchmark your RAM, VRAM and PCIe link to pick the right setup.'),
-          feature('layers', 'Private & offline', 'Models run on your machine. Nothing you type leaves it.'),
+          feature('gpu', 'Built for 8GB GPUs', 'Smart loading runs big models on everyday hardware.'),
+          feature('gauge', 'Tuned to your hardware', 'A quick speed test finds the best setup for you.'),
+          feature('layers', 'Private & offline', 'Models run on your PC, and your chats stay there.'),
         ),
         h('div', { class: 'actions' },
-          h('button', { class: 'btn btn-primary btn-lg', onclick: () => show('scan') }, 'Scan my PC', icon('arrowRight', 18)),
+          h('button', { class: 'btn btn-primary btn-lg', onclick: () => show('scan') }, 'Scan my hardware', icon('arrowRight', 18)),
         ),
       ),
     );
@@ -254,9 +254,22 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
       pick = t.picks.find(([id]) => id === saved) ?? t.picks[0] ?? null;
     }
     const list = h('div', { class: 'onb-tiers' });
+    const vram = primaryGpu(hw)?.vram_gb ?? 0;
+    let imgPick: string | null = null;
+    const imageRow = (v: string) => {
+      const info = IMAGE_VARIANTS[v];
+      const ok = vram + 0.5 >= info.vram;
+      const on = imgPick === v;
+      return h('button', { class: `onb-pick onb-img ${on ? 'on' : ''}`, type: 'button', disabled: !ok, onclick: () => { imgPick = on ? null : v; render(); } },
+        h('span', { class: 'onb-pick-main' },
+          h('span', { class: 'onb-pick-name' }, 'Qwen-Image-2.1 Turbo', h('span', { class: 'tier-ver' }, `Image generation · ${info.bits}`)),
+          h('span', { class: 'onb-pick-sub' }, ok ? `Optional · ${fmt(imageSize(v) / 1e9, 1)} GB download · makes pictures from your words` : `Won't fit this PC: needs ${info.vram} GB of graphics memory`),
+        ),
+        h('span', { class: `onb-box ${on ? 'on' : ''}` }, on ? icon('check', 13) : null),
+      );
+    };
     const render = () => {
       list.replaceChildren(...tiers().map((t) => {
-        const fits = ram + 1 >= t.ram;
         return h('div', { class: `onb-tier ${t.ram === mine ? 'mine' : ''}` },
           h('div', { class: 'onb-tier-head' }, t.title, t.ram === mine ? h('span', { class: 'badge accent' }, 'This PC') : null),
           ...t.picks.filter(([, vid]) => vid).map(([id, vid]) => {
@@ -276,6 +289,7 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
               on ? h('span', { class: 'om-check' }, icon('check', 15)) : null,
             );
           }),
+          imageRow(t.image),
         );
       }));
     };
@@ -292,6 +306,7 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
             store.save('model', pick[0]);
             if (pick[1]) store.save(`variant.${pick[0]}`, pick[1]);
           }
+          if (imgPick) startImageDownload(imgPick);
           show('lock');
         } }, 'Continue', icon('arrowRight', 16)),
       ),

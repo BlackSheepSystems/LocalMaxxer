@@ -1,0 +1,105 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer U32 { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    U32 w;
+    F32 b;
+    F32 x;
+    F32 y;
+    F32 rinv;
+    F32 gam;
+    uint cin;
+    uint cout;
+    uint H;
+    uint W;
+    uint up;
+    uint accum;
+    uint act;
+    uint hasb;
+} p;
+
+shared float ws[16 * 64];
+shared float xs[16 * 64];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint r0 = gl_WorkGroupID.x * 64u;
+    uint t0 = gl_WorkGroupID.y * 64u;
+    uint npix = p.H * p.W;
+    uint lr = tid >> 2;
+    uint lk = tid & 3u;
+    uint tr = tid & 15u;
+    uint tt = tid >> 4;
+    float acc[16];
+    for (uint i = 0u; i < 16u; i++) acc[i] = 0.0;
+    uint co = r0 + lr;
+    uint pix = t0 + lr;
+    int oy = int(pix / p.W);
+    int ox = int(pix % p.W);
+    uint IW = p.up != 0u ? p.W >> 1 : p.W;
+    for (uint tap = 0u; tap < 9u; tap++) {
+        int sy = oy + int(tap / 3u) - 1;
+        int sx = ox + int(tap % 3u) - 1;
+        bool inb = pix < npix && sy >= 0 && sx >= 0 && sy < int(p.H) && sx < int(p.W);
+        uint iy = inb ? (p.up != 0u ? uint(sy) >> 1 : uint(sy)) : 0u;
+        uint ix = inb ? (p.up != 0u ? uint(sx) >> 1 : uint(sx)) : 0u;
+        uint ipix = iy * IW + ix;
+        float rv = (inb && p.act != 0u) ? p.rinv.v[ipix] : 1.0;
+        for (uint c0 = 0u; c0 < p.cin; c0 += 16u) {
+            for (uint e = 0u; e < 4u; e++) {
+                uint kk = lk * 4u + e;
+                uint ci = c0 + kk;
+                float wv = 0.0;
+                if (co < p.cout) {
+                    uint idx = (co * 9u + tap) * p.cin + ci;
+                    uint word = p.w.v[idx >> 1];
+                    wv = uintBitsToFloat((idx & 1u) != 0u ? (word & 0xFFFF0000u) : (word << 16));
+                }
+                ws[kk * 64u + lr] = wv;
+                float xv = 0.0;
+                if (inb) {
+                    xv = p.x.v[ipix * p.cin + ci];
+                    if (p.act != 0u) {
+                        xv = xv * rv * p.gam.v[ci];
+                        xv = xv / (1.0 + exp(-xv));
+                    }
+                }
+                xs[kk * 64u + lr] = xv;
+            }
+            barrier();
+            for (uint k = 0u; k < 16u; k++) {
+                uint kb = k * 64u;
+                float a0 = ws[kb + tr];
+                float a1 = ws[kb + tr + 16u];
+                float a2 = ws[kb + tr + 32u];
+                float a3 = ws[kb + tr + 48u];
+                float b0 = xs[kb + tt];
+                float b1 = xs[kb + tt + 16u];
+                float b2 = xs[kb + tt + 32u];
+                float b3 = xs[kb + tt + 48u];
+                acc[0] += a0 * b0; acc[1] += a0 * b1; acc[2] += a0 * b2; acc[3] += a0 * b3;
+                acc[4] += a1 * b0; acc[5] += a1 * b1; acc[6] += a1 * b2; acc[7] += a1 * b3;
+                acc[8] += a2 * b0; acc[9] += a2 * b1; acc[10] += a2 * b2; acc[11] += a2 * b3;
+                acc[12] += a3 * b0; acc[13] += a3 * b1; acc[14] += a3 * b2; acc[15] += a3 * b3;
+            }
+            barrier();
+        }
+    }
+    for (uint i = 0u; i < 4u; i++) {
+        uint row = r0 + tr + 16u * i;
+        if (row >= p.cout) continue;
+        float bias = p.hasb != 0u ? p.b.v[row] : 0.0;
+        for (uint j = 0u; j < 4u; j++) {
+            uint tok = t0 + tt + 16u * j;
+            if (tok >= npix) continue;
+            uint idx = tok * p.cout + row;
+            float prev = p.accum != 0u ? p.y.v[idx] : 0.0;
+            p.y.v[idx] = prev + acc[i * 4u + j] + bias;
+        }
+    }
+}

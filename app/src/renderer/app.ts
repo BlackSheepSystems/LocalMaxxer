@@ -2,7 +2,7 @@ import { Bench, HwReport, Plan, initEvents, on, send } from './api.js';
 import { demoHw, demoPlan, withBits } from './tiers.js';
 import { runMain } from './chat.js';
 import { initDownloads } from './downloads.js';
-import { h, icon, logo } from './dom.js';
+import { h, icon, logo, pcMark, themeMark } from './dom.js';
 import { lockScreen, setupPin } from './lock.js';
 import { runOnboarding } from './onboarding.js';
 import { initTips } from './tips.js';
@@ -14,6 +14,11 @@ function titlebar(): HTMLElement {
   let variant: string | null = null;
   let busy = false;
   let offline = false;
+  let image = false;
+  let imaging = false;
+  const pcIc = pcMark(18);
+  pcIc.classList.add('dim');
+  const pcBtn = h('button', { class: 'tb-btn tb-pc', type: 'button', 'data-tip': 'PC Maxxer (Voice): talk, and Qwen 4 uses your computer', 'aria-label': 'PC Maxxer (Voice)', onclick: () => window.dispatchEvent(new CustomEvent('lmx:pcvoice')) });
   const dot = h('span', { class: 'status-dot' });
   const label = h('span', { class: 'tb-label' }, 'No model loaded');
 
@@ -23,11 +28,11 @@ function titlebar(): HTMLElement {
     return m?.short ?? m?.name ?? id ?? '';
   };
   const render = () => {
-    const on = !!loaded;
+    const on = !!loaded || image;
     pill.classList.toggle('ok', on && !offline);
     pill.classList.toggle('bad', offline);
-    pill.classList.toggle('busy', busy);
-    label.textContent = offline ? 'Engine offline' : busy ? 'Loading…' : on ? `${withBits(nameOf(loaded), variant)} loaded` : 'No model loaded';
+    pill.classList.toggle('busy', busy || imaging);
+    label.textContent = offline ? 'Engine offline' : imaging ? 'Making an image…' : busy ? 'Loading…' : loaded ? `${withBits(nameOf(loaded), variant)} loaded` : image ? 'Qwen-Image-2.1 loaded' : 'No model loaded';
   };
   on((m) => {
     if (m.type === 'hello') offline = false;
@@ -35,9 +40,21 @@ function titlebar(): HTMLElement {
     if (m.type === 'model_state') {
       loaded = m.loaded ? (m.model as string) : null;
       variant = m.loaded ? ((m.variant as string | null) ?? null) : null;
+      image = !!m.image && !m.loaded;
+      imaging = !!m.image_busy;
       busy = false;
     }
     if (m.type === 'load_start') busy = true;
+    if (m.type === 'image_progress') {
+      imaging = true;
+      image = true;
+    }
+    if (m.type === 'image_done') imaging = false;
+    if (m.type === 'pc_voice') {
+      pcIc.classList.toggle('dim', !m.on || !m.ready);
+      pcBtn.classList.toggle('on', !!m.on && !!m.ready);
+      pcBtn.classList.toggle('wait', !!m.on && !m.ready);
+    }
     if (m.type === 'error') busy = false;
     render();
   });
@@ -62,15 +79,17 @@ function titlebar(): HTMLElement {
   const themeBtn = h('button', { class: 'tb-btn', type: 'button' }) as HTMLButtonElement;
   const renderTheme = () => {
     const t = effectiveTheme();
-    themeBtn.replaceChildren(icon(t === 'dark' ? 'sun' : 'moon', 16));
-    themeBtn.title = t === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
+    themeBtn.replaceChildren(themeMark(t === 'dark'));
+    themeBtn.dataset.tip = t === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
+    themeBtn.setAttribute('aria-label', themeBtn.dataset.tip);
   };
   themeBtn.addEventListener('click', () => setThemePref(effectiveTheme() === 'dark' ? 'light' : 'dark'));
   onTheme(renderTheme);
   renderTheme();
   render();
   void send({ type: 'hello' });
-  return h('header', { class: 'titlebar' }, h('div', { class: 'brand' }, logo(20), h('span', { class: 'brand-name' }, 'Local', h('b', null, 'Maxxer'))), h('div', { class: 'tb-spacer' }), pill, themeBtn);
+  pcBtn.append(pcIc);
+  return h('header', { class: 'titlebar' }, h('div', { class: 'brand' }, logo(20), h('span', { class: 'brand-name' }, 'Local', h('b', null, 'Maxxer'))), h('div', { class: 'tb-spacer' }), pill, pcBtn, themeBtn);
 }
 document.documentElement.classList.add(`os-${window.lmx.platform === 'darwin' ? 'mac' : window.lmx.platform === 'win32' ? 'win' : 'linux'}`);
 

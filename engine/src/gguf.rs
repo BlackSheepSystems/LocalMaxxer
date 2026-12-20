@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 const MAGIC: u32 = 0x4655_4747;
@@ -168,7 +168,6 @@ pub struct Gguf {
     pub version: u32,
     pub kv: Vec<(String, Value)>,
     pub tensors: Vec<TensorInfo>,
-    pub alignment: u64,
     pub data_offset: u64,
     pub file_len: u64,
     pub complete: bool,
@@ -323,7 +322,7 @@ impl Gguf {
             }
         }
 
-        Ok(Gguf { path, version, kv, tensors, alignment, data_offset, file_len, complete })
+        Ok(Gguf { path, version, kv, tensors, data_offset, file_len, complete })
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
@@ -336,25 +335,6 @@ impl Gguf {
 
     pub fn u64(&self, key: &str) -> Option<u64> {
         self.get(key).and_then(Value::as_u64)
-    }
-
-    pub fn tensor(&self, name: &str) -> Option<&TensorInfo> {
-        self.tensors.iter().find(|t| t.name == name)
-    }
-
-    pub fn read_tensor_bytes(&self, t: &TensorInfo) -> Result<Vec<u8>, String> {
-        let start = self.data_offset + t.offset;
-        if start + t.n_bytes > self.file_len {
-            return Err(format!("tensor {} is not fully on disk yet", t.name));
-        }
-        if t.n_bytes > 8 << 30 {
-            return Err(format!("tensor {} too large to read whole", t.name));
-        }
-        let mut f = File::open(&self.path).map_err(|e| e.to_string())?;
-        f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
-        let mut buf = vec![0u8; t.n_bytes as usize];
-        f.read_exact(&mut buf).map_err(|e| e.to_string())?;
-        Ok(buf)
     }
 }
 
@@ -395,10 +375,6 @@ impl Model {
 
     pub fn tensors(&self) -> impl Iterator<Item = (&Gguf, &TensorInfo)> {
         self.shards.iter().flat_map(|s| s.tensors.iter().map(move |t| (s, t)))
-    }
-
-    pub fn find(&self, name: &str) -> Option<(&Gguf, &TensorInfo)> {
-        self.tensors().find(|(_, t)| t.name == name)
     }
 }
 

@@ -5,7 +5,7 @@ let items: DlState[] = [];
 let folder = '';
 const subs = new Set<() => void>();
 
-function notify(): void {
+export function notifyDownloads(): void {
   subs.forEach((cb) => cb());
 }
 
@@ -17,7 +17,7 @@ export async function initDownloads(): Promise<void> {
     const i = items.findIndex((x) => x.model === s.model && x.variant === s.variant);
     if (i >= 0) items[i] = s;
     else items.push(s);
-    notify();
+    notifyDownloads();
     if (s.status === 'done') void window.lmx.send({ type: 'hello' });
   });
   await refresh();
@@ -29,7 +29,7 @@ export async function refresh(): Promise<void> {
     items = r.items;
     folder = r.dir;
   }
-  notify();
+  notifyDownloads();
 }
 
 export function forModel(model: string | null, prefer?: string | null): DlState | null {
@@ -73,6 +73,7 @@ export function watch(el: HTMLElement, render: () => void): void {
 }
 
 const gb = (b: number) => `${fmt(b / 1e9, 1)} GB`;
+const size = (b: number) => (b >= 1e9 ? gb(b) : `${fmt(b / 1e6)} MB`);
 
 function eta(s: DlState): string {
   if (s.speed <= 0) return '';
@@ -83,20 +84,20 @@ function eta(s: DlState): string {
   return `about ${Math.floor(mins / 60)} h ${mins % 60} min left`;
 }
 
-function line(s: DlState): string {
+export function downloadLine(s: DlState): string {
   switch (s.status) {
     case 'missing':
-      return `${s.label} · ${gb(s.total)} download`;
+      return `${size(s.total)} download`;
     case 'downloading':
-      return [`${gb(s.done)} of ${gb(s.total)}`, s.speed > 0 ? `${fmt(s.speed / 1e6)} MB/s` : 'starting…', eta(s)].filter(Boolean).join(' · ');
+      return [`${size(s.done)} of ${size(s.total)}`, s.speed > 0 ? `${fmt(s.speed / 1e6)} MB/s` : 'starting…', eta(s)].filter(Boolean).join(' · ');
     case 'checking':
-      return `Checking what was already downloaded… ${gb(s.done)}`;
+      return `Checking what was already downloaded… ${size(s.done)}`;
     case 'verifying':
       return 'Verifying the file…';
     case 'paused':
-      return `Paused at ${gb(s.done)} of ${gb(s.total)}`;
+      return `Paused at ${size(s.done)} of ${size(s.total)}`;
     case 'done':
-      return `Downloaded · ${gb(s.total)}`;
+      return `Downloaded · ${size(s.total)}`;
     case 'error':
       return s.error ?? 'Download failed';
   }
@@ -141,7 +142,7 @@ export function downloadPanel(model: string | null, opts: { removable?: boolean;
       }, icon('trash', 13), confirmRemove ? 'Click again to delete' : 'Delete files');
     el.replaceChildren(
       h('div', { class: 'dl-row' },
-        h('div', { class: `dl-line ${s.status === 'error' ? 'error' : ''}` }, s.status === 'done' ? icon('check', 14) : null, line(s)),
+        h('div', { class: `dl-line ${s.status === 'error' ? 'error' : ''}` }, s.status === 'done' ? icon('check', 14) : null, downloadLine(s)),
         button,
       ),
       ...(showBar ? [h('div', { class: 'progress dl-bar' }, h('div', { class: 'progress-fill', style: { width: `${pct.toFixed(1)}%` } }))] : []),

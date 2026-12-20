@@ -1,0 +1,84 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer U128 { uvec4 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    U128 qs;
+    F32 sc;
+    F32 x;
+    F32 y;
+    uint cols;
+    uint first_row;
+    uint accumulate;
+    float alpha;
+    uint rows;
+} p;
+
+const uint R = 4u;
+const uint G = 4u;
+const uint NB = 4u;
+const uint XMAX = 4096u;
+
+shared vec4 xs[XMAX / 4u];
+shared float red[256u * R];
+
+float d4(uint w, vec4 x) {
+    return float(int(w << 24) >> 24) * x.x + float(int(w << 16) >> 24) * x.y + float(int(w << 8) >> 24) * x.z + float(int(w) >> 24) * x.w;
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint nc = p.cols >> 4;
+    uint nb = p.cols >> 5;
+    for (uint i = tid; i < (p.cols >> 2); i += 256u) {
+        xs[i] = vec4(p.x.v[4u * i], p.x.v[4u * i + 1u], p.x.v[4u * i + 2u], p.x.v[4u * i + 3u]);
+    }
+    barrier();
+    bool sub = gl_SubgroupSize <= 64u;
+    uint upg = sub ? 64u / gl_SubgroupSize : 64u;
+    uint unit = sub ? gl_SubgroupID : tid;
+    uint grp = unit / upg;
+    uint lane = sub ? (unit % upg) * gl_SubgroupSize + gl_SubgroupInvocationID : (tid & 63u);
+    uint base0 = gl_WorkGroupID.x * (G * R * NB);
+    for (uint it = 0u; it < NB; it++) {
+        uint lr0 = base0 + (it * G + grp) * R;
+        float acc[R];
+        [[unroll]] for (uint r = 0u; r < R; r++) acc[r] = 0.0;
+        for (uint c = lane; c < nc; c += 64u) {
+            vec4 x0 = xs[4u * c];
+            vec4 x1 = xs[4u * c + 1u];
+            vec4 x2 = xs[4u * c + 2u];
+            vec4 x3 = xs[4u * c + 3u];
+            [[unroll]] for (uint r = 0u; r < R; r++) {
+                uint lr = lr0 + r;
+                if (lr < p.rows) {
+                    uint row = lr + p.first_row;
+                    uvec4 q = p.qs.v[row * nc + c];
+                    float s = d4(q.x, x0) + d4(q.y, x1) + d4(q.z, x2) + d4(q.w, x3);
+                    acc[r] += p.sc.v[row * nb + (c >> 1)] * s;
+                }
+            }
+        }
+        [[unroll]] for (uint r = 0u; r < R; r++) {
+            float t = sub ? subgroupAdd(acc[r]) : acc[r];
+            if (!sub || gl_SubgroupInvocationID == 0u) red[unit * R + r] = t;
+        }
+        barrier();
+        if (lane < R) {
+            uint lr = lr0 + lane;
+            if (lr < p.rows) {
+                float t = 0.0;
+                for (uint i = 0u; i < upg; i++) t += red[(grp * upg + i) * R + lane];
+                p.y.v[lr] = (p.accumulate != 0u ? p.y.v[lr] : 0.0) + p.alpha * t;
+            }
+        }
+        barrier();
+    }
+}

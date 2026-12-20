@@ -1,0 +1,34 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 x;
+    F32 cs;
+    uint ntok;
+    uint heads;
+    uint stride;
+    uint pairs;
+    uint mode;
+} p;
+
+void main() {
+    uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 256u + gl_LocalInvocationID.x;
+    uint total = p.ntok * p.heads * p.pairs;
+    if (i >= total) return;
+    uint pr = i % p.pairs;
+    uint h = (i / p.pairs) % p.heads;
+    uint t = i / (p.pairs * p.heads);
+    uint base = t * p.stride + h * (2u * p.pairs);
+    uint ia = p.mode == 0u ? base + 2u * pr : base + pr;
+    uint ib = p.mode == 0u ? ia + 1u : ia + p.pairs;
+    float c = p.cs.v[(t * p.pairs + pr) * 2u];
+    float s = p.cs.v[(t * p.pairs + pr) * 2u + 1u];
+    float a = p.x.v[ia];
+    float b = p.x.v[ib];
+    p.x.v[ia] = a * c - b * s;
+    p.x.v[ib] = a * s + b * c;
+}

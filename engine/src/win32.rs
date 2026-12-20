@@ -46,9 +46,9 @@ extern "system" {
     fn GetProcAddress(hModule: HMODULE, lpProcName: *const u8) -> *mut c_void;
     fn GetCurrentProcess() -> HANDLE;
     fn SetProcessInformation(hProcess: HANDLE, Class: i32, Info: *mut c_void, Size: u32) -> BOOL;
-    fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> HANDLE;
+    pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> HANDLE;
     fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: u32) -> u32;
-    fn CloseHandle(hObject: HANDLE) -> BOOL;
+    pub fn CloseHandle(hObject: HANDLE) -> BOOL;
     fn K32GetProcessMemoryInfo(Process: HANDLE, Counters: *mut PROCESS_MEMORY_COUNTERS_EX, cb: u32) -> BOOL;
     fn CreateFileW(name: *const u16, access: u32, share: u32, sec: *mut c_void, disposition: u32, flags: u32, template: HANDLE) -> HANDLE;
     fn CreateFileMappingW(file: HANDLE, sec: *mut c_void, protect: u32, size_high: u32, size_low: u32, name: *const u16) -> HANDLE;
@@ -173,6 +173,14 @@ pub fn warm(parts: &[&[u8]]) -> u64 {
         }
     }
     sum
+}
+
+pub fn random_access(_parts: &[&[u8]]) {}
+
+pub struct PerfHold;
+
+pub fn perf_hold() -> PerfHold {
+    PerfHold
 }
 
 pub fn below_normal_process() {

@@ -1,4 +1,5 @@
 import { utilityProcess, UtilityProcess } from 'electron';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
@@ -8,6 +9,7 @@ export interface FileSpec {
   path: string;
   bytes: number;
   sha256: string;
+  url?: string;
 }
 
 export interface VariantSpec {
@@ -93,6 +95,34 @@ VARIANTS.push(
   { model: 'qwen4-35b-a3b', id: 'turbo', label: 'Turbo drafter', note: '790 MB · speculative drafter (DFlash2)', repo: 'RadixArk/Qwen4-35B-A3B-Dflash2', revision: '162f0a55c9d0649a91eaf7d4514df15f6c5c95c8', dir: 'turbo', files: [{ path: 'config.json', bytes: 2072, sha256: '62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f' }, { path: 'model.safetensors', bytes: 790326352, sha256: '50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d' }] },
 );
 
+VARIANTS.push(
+  { model: 'qwen-image-2.1-turbo', id: 'dit', label: 'Image model · 4-bit', note: '4.2 GB · Qwen-Image-2.1 Turbo, made for 8 GB graphics cards', repo: 'unsloth/Qwen-Image-2.1-Turbo-GGUF', revision: 'bd53e520a64472adaff780da0b2f2d7eb1605e30', dir: 'dit', files: [{ path: 'qwen-image-2.1-turbo-Q4_K_M.gguf', bytes: 4199565120, sha256: '8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20' }] },
+  { model: 'qwen-image-2.1-turbo', id: 'dit-q8', label: 'Image model · 8-bit', note: '7.6 GB · Qwen-Image-2.1 Turbo, sharper, for 12 GB graphics cards', repo: 'unsloth/Qwen-Image-2.1-Turbo-GGUF', revision: 'bd53e520a64472adaff780da0b2f2d7eb1605e30', dir: 'dit-q8', files: [{ path: 'qwen-image-2.1-turbo-Q8_0.gguf', bytes: 7640860480, sha256: '399d2ddc3636f36456e2f5bfa57187da4e38721bc046430317f42a9eab5b1712' }] },
+  { model: 'qwen-image-2.1-turbo', id: 'te', label: 'Prompt reader', note: '5.0 GB · Qwen3-VL 8B, 4-bit', repo: 'unsloth/Qwen3-VL-8B-Instruct-GGUF', revision: 'b93a7ee713758252c555be4210c00540df954dc2', dir: 'te', files: [{ path: 'Qwen3-VL-8B-Instruct-Q4_K_M.gguf', bytes: 5027785568, sha256: '108e7ff92b78eefd3db4741885104acba514255c11b617d3c7b197a5f46efe89' }] },
+  { model: 'qwen-image-2.1-turbo', id: 'vae', label: 'Image decoder', note: '676 MB · turns the result into pixels', repo: 'unsloth/Qwen-Image-2.1-FP8', revision: 'bb21a8ba7f0371c19ad1f72c82a5e8fc10f39939', dir: 'vae', files: [{ path: 'vae/qwen_image_2.1_vae_bf16.safetensors', bytes: 675508656, sha256: '71879ffd5321e6d10c3c87513e2b474b1252efa7f3dec2969214a9bf06a6dd5c' }] },
+);
+
+const LEX = 'https://raw.githubusercontent.com/hexgrad/misaki/fba1236595f2d2bf21d414ba6e57d25256afada3/misaki/data/';
+VARIANTS.push({
+  model: 'kokoro',
+  id: 'v1',
+  label: 'Narrator voices',
+  note: '340 MB · US and UK, male and female, for videos',
+  repo: 'hexgrad/Kokoro-82M',
+  revision: 'f3ff3571791e39611d31c381e3a41a3af07b4987',
+  dir: 'v1',
+  files: [
+    { path: 'kokoro-v1_0.pth', bytes: 327212226, sha256: '496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4' },
+    { path: 'voices/am_michael.pt', bytes: 523435, sha256: '9a443b79a4b22489a5b0ab7c651a0bcd1a30bef675c28333f06971abbd47bd37' },
+    { path: 'voices/af_heart.pt', bytes: 523425, sha256: '0ab5709b8ffab19bfd849cd11d98f75b60af7733253ad0d67b12382a102cb4ff' },
+    { path: 'voices/bm_george.pt', bytes: 523430, sha256: 'f1bc812213dc59774769e5c80004b13eeb79bd78130b11b2d7f934542dab811b' },
+    { path: 'voices/bf_emma.pt', bytes: 523420, sha256: 'd0a423deabf4a52b4f49318c51742c54e21bb89bbbe9a12141e7758ddb5da701' },
+    { path: 'us_gold.json', bytes: 3000469, sha256: 'dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f', url: LEX + 'us_gold.json' },
+    { path: 'us_silver.json', bytes: 3099517, sha256: 'de8f67be911bb6c659187b4a65fd966b6a30e56350e0f790d763210b053ac475', url: LEX + 'us_silver.json' },
+    { path: 'gb_gold.json', bytes: 2838552, sha256: '29e62f4b60261c88f7f3c2c7811ca3825978948090b72d2b27d565b729282f71', url: LEX + 'gb_gold.json' },
+    { path: 'gb_silver.json', bytes: 3663898, sha256: '48131e2d92ccc41655f4543e87e0f938e71463eb5a54be7f0693bb712ebb6bce', url: LEX + 'gb_silver.json' },
+  ],
+});
 export type DlStatus = 'missing' | 'downloading' | 'checking' | 'verifying' | 'paused' | 'done' | 'error';
 
 export interface DlState {
@@ -118,7 +148,7 @@ const key = (v: VariantSpec) => `${v.model}/${v.id}`;
 const total = (v: VariantSpec) => v.files.reduce((s, f) => s + f.bytes, 0);
 
 function fileUrl(v: VariantSpec, f: FileSpec): string {
-  return `https://huggingface.co/${v.repo}/resolve/${v.revision}/${f.path.split('/').map(encodeURIComponent).join('/')}`;
+  return f.url ?? `https://huggingface.co/${v.repo}/resolve/${v.revision}/${f.path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 async function size(p: string): Promise<number> {
@@ -206,7 +236,7 @@ export class Downloads extends EventEmitter {
     try {
       const raw = (await fsp.readFile(path.join(this.dirOf(v), 'manifest.json'), 'utf8')).replace(/^﻿/, '');
       const m = JSON.parse(raw) as Manifest;
-      return m && m.revision === v.revision && Array.isArray(m.files) ? m : null;
+      return m && Array.isArray(m.files) ? m : null;
     } catch {
       return null;
     }
@@ -247,6 +277,25 @@ export class Downloads extends EventEmitter {
     if (live?.status === 'error' && !complete) s.status = 'error';
     this.states.set(key(v), s);
     return s;
+  }
+
+  async repair(model: string): Promise<string[]> {
+    const bad: string[] = [];
+    for (const v of this.all().filter((x) => x.model === model)) {
+      for (const f of v.files) {
+        const p = path.join(this.dirOf(v), path.basename(f.path));
+        if ((await size(p)) <= 0) continue;
+        const sum = await new Promise<string>((resolve) => {
+          const hash = createHash('sha256');
+          fs.createReadStream(p, { highWaterMark: 4 << 20 }).on('data', (c) => hash.update(c)).on('error', () => resolve('')).on('end', () => resolve(hash.digest('hex')));
+        });
+        if (sum === f.sha256) continue;
+        bad.push(v.label);
+        await fsp.rm(p, { force: true }).catch(() => {});
+      }
+      this.emitState(await this.scan(v), true);
+    }
+    return bad;
   }
 
   async list(): Promise<DlState[]> {
@@ -322,6 +371,10 @@ export class Downloads extends EventEmitter {
       this.emitState(s, true);
       return;
     }
+    s.status = 'downloading';
+    s.speed = 0;
+    s.error = null;
+    this.emitState(s, true);
     let aborted = false;
     let abortCurrent: (() => void) | null = null;
     this.aborts.set(k, () => {
@@ -369,7 +422,9 @@ export class Downloads extends EventEmitter {
       s.error = null;
       this.emitState(s, true);
     } catch (e) {
-      fail((e as Error).message || String(e));
+      const err = e as NodeJS.ErrnoException;
+      const denied = err.syscall === 'mkdir' || err.syscall === 'statfs' || err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'UNKNOWN';
+      fail(denied ? `LocalMaxxer could not write to ${path.dirname(this.dirOf(v))}. Choose another model folder in Settings, then try again.` : err.message || String(e));
     } finally {
       this.aborts.delete(k);
     }

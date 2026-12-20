@@ -1,7 +1,28 @@
 import { fmt, h, icon } from './dom.js';
 import * as store from './store.js';
 
-export type PanelTab = 'tasks' | 'terminal' | 'browser' | 'context';
+export type PanelTab = 'tasks' | 'terminal' | 'browser' | 'context' | 'media';
+
+export interface PanelVideo {
+  kind?: 'video' | 'image';
+  path: string;
+  url: string;
+  name: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  bytes?: number;
+  codec?: string;
+  audio?: boolean;
+}
+
+export interface MediaItem {
+  kind: 'video' | 'image';
+  path: string;
+  name: string;
+  thumb?: string;
+}
 
 export interface PanelTask {
   id: string;
@@ -28,6 +49,8 @@ export interface TaskStep {
   added?: number;
   removed?: number;
   path?: string;
+  detail?: string;
+  diff?: boolean;
 }
 
 export interface TermEntry {
@@ -72,6 +95,10 @@ export interface PanelDeps {
   openChat(id: string, msgIndex?: number): void;
   showItem(path: string): void;
   preview?(path: string): void;
+  playVideo?(path: string): void;
+  media?(): MediaItem[];
+  openMedia?(m: MediaItem): void;
+  copyImage?(path: string): void;
   clearFinished(): void;
   compact(): void;
 }
@@ -80,8 +107,16 @@ const TABS: [PanelTab, string, string][] = [
   ['tasks', 'layers', 'Tasks'],
   ['terminal', 'terminal', 'Terminal'],
   ['browser', 'globe', 'Browser'],
+  ['media', 'image', 'Media'],
   ['context', 'gauge', 'Context'],
 ];
+
+const clock = (s: number): string => {
+  const v = Math.max(0, s);
+  const m = Math.floor(v / 60);
+  const r = v - m * 60;
+  return `${m}:${r.toFixed(2).padStart(5, '0')}`;
+};
 
 const ago = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -110,7 +145,10 @@ function hostOf(url: string): { secure: boolean; host: string; rest: string } {
 export function createPanel(deps: PanelDeps) {
   let open = false;
   let suspended = false;
-  let tab: PanelTab = store.load<PanelTab>('panelTab', 'tasks');
+  let tab: PanelTab = (() => {
+    const t = store.load<string>('panelTab', 'tasks');
+    return t === 'video' ? 'media' : TABS.some(([id]) => id === t) ? (t as PanelTab) : 'tasks';
+  })();
   let width = store.load<number>('panelWidth', 460);
   let browser: BrowserInfo = { tabs: [], active: -1, busy: null };
   let followTerm = true;
@@ -128,6 +166,31 @@ export function createPanel(deps: PanelDeps) {
   const bpWrap = h('div', { class: 'bp' }, bpTabs, bpBar, bpView);
 
   let lastBounds = '';
+  const sigs = new WeakMap<Element, string>();
+  const norm = (s: string) => s.replace(/ style="animation-delay:[^"]*"/g, '');
+  function swap(host: Element, nodes: (Node | null)[]): boolean {
+    const tmp = document.createElement('div');
+    for (const n of nodes) if (n) tmp.append(n);
+    const sig = norm(tmp.innerHTML);
+    if (sigs.get(host) === sig) return false;
+    sigs.set(host, sig);
+    host.replaceChildren(...Array.from(tmp.childNodes));
+    return true;
+  }
+  function tickTimes() {
+    for (const n of body.querySelectorAll<HTMLElement>('[data-since]')) n.textContent = ago(Date.now() - Number(n.dataset.since));
+  }
+  setInterval(() => {
+    if (open && tab === 'tasks') tickTimes();
+  }, 1000);
+  let queued: ReturnType<typeof setTimeout> | null = null;
+  function queueRender() {
+    if (queued) return;
+    queued = setTimeout(() => {
+      queued = null;
+      render();
+    }, 160);
+  }
   function syncBounds() {
     const show = open && !suspended && tab === 'browser' && browser.tabs.length > 0 && bpView.isConnected;
     let r: { x: number; y: number; width: number; height: number } | null = null;
@@ -177,8 +240,8 @@ export function createPanel(deps: PanelDeps) {
   function renderTabs() {
     const running = deps.tasks().filter((t) => t.state === 'running').length;
     const term = deps.terminal().length;
-    tabsEl.replaceChildren(
-      ...TABS.map(([id, ic, label]) => {
+    swap(tabsEl,
+      TABS.map(([id, ic, label]) => {
         const badge = id === 'tasks' && running ? h('span', { class: 'sp-badge live' }, String(running)) : id === 'terminal' && term ? h('span', { class: 'sp-badge' }, String(term)) : id === 'browser' && browser.busy ? h('span', { class: 'sp-dot' }) : null;
         return h('button', { class: `sp-tab ${tab === id ? 'on' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => setTab(id), 'data-tip': label }, icon(ic, 14), h('span', { class: 'sp-tab-label' }, label), badge);
       }),
@@ -186,7 +249,8 @@ export function createPanel(deps: PanelDeps) {
   }
 
   const expanded = new Set<string>();
-  const KIND_IC: Record<string, string> = { read: 'file', edit: 'edit', exec: 'terminal', web: 'globe', ask: 'info', other: 'agent' };
+  const openSteps = new Set<string>();
+  const KIND_IC: Record<string, string> = { read: 'file', edit: 'edit', exec: 'terminal', web: 'globe', ask: 'info', video: 'film', skill: 'spark', other: 'agent' };
   function renderTasks(): HTMLElement {
     const list = deps.tasks().sort((a, b) => b.started - a.started);
     if (!list.length) return empty('layers', 'No tasks yet', 'When the AI works with your files, runs commands or browses, the work shows up here. You can stop anything that is still running.');
@@ -216,7 +280,7 @@ export function createPanel(deps: PanelDeps) {
           h('div', { class: 'sp-task-main' },
             h('div', { class: 'sp-task-title', title: t.title }, t.title),
             t.last ? h('div', { class: 'sp-task-last', title: t.last }, t.last) : null,
-            h('div', { class: 'sp-task-meta' }, h('span', null, meta), delta, live || (t.ended ?? 0) - t.started >= 1000 ? h('span', { class: 'sp-task-time' }, ago((t.ended ?? Date.now()) - t.started)) : h('span', { class: 'sp-task-time' }, new Date(t.started).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))),
+            h('div', { class: 'sp-task-meta' }, h('span', null, meta), delta, live ? h('span', { class: 'sp-task-time', 'data-since': String(t.started) }) : (t.ended ?? 0) - t.started >= 1000 ? h('span', { class: 'sp-task-time' }, ago((t.ended ?? Date.now()) - t.started)) : h('span', { class: 'sp-task-time' }, new Date(t.started).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))),
           ),
           h('div', { class: 'sp-task-acts', onclick: stop },
             t.kind === 'agent' && t.chatId ? h('button', { class: 'sp-icon-btn', type: 'button', title: 'Open this reply in the chat', onclick: () => deps.openChat(t.chatId!, t.msgIndex) }, icon('chat', 14)) : null,
@@ -226,16 +290,29 @@ export function createPanel(deps: PanelDeps) {
         ),
         open && t.steps?.length
           ? h('div', { class: 'sp-steps' },
-              ...t.steps.map((s) =>
-                h('div', { class: `sp-step s-${s.status}`, title: s.title },
+              ...t.steps.flatMap((s, i) => {
+                const k = `${t.id}:${i}`;
+                const has = !!s.detail?.trim();
+                const shown = has && openSteps.has(k);
+                const halt = (e: Event) => e.stopPropagation();
+                const row = h('div', { class: `sp-step s-${s.status} ${has ? 'has-detail' : ''} ${shown ? 'open' : ''}`, title: has ? 'Show what this step did' : s.title,
+                  onclick: has ? () => { if (shown) openSteps.delete(k); else openSteps.add(k); render(); } : undefined },
                   h('span', { class: 'sp-step-ic' }, s.status === 'running' || s.status === 'pending' || s.status === 'prep' ? h('span', { class: 'spinner-xs' }) : icon(KIND_IC[s.kind] ?? 'agent', 13)),
                   h('span', { class: 'sp-step-title' }, s.title),
                   (s.added ?? 0) + (s.removed ?? 0) > 0 ? h('span', { class: 'tool-delta' }, h('span', { class: 'plus' }, `+${s.added ?? 0}`), h('span', { class: 'minus' }, `−${s.removed ?? 0}`)) : null,
-                  s.path && /\.html?$/i.test(s.path) ? h('button', { class: 'sp-icon-btn sm', type: 'button', title: 'Preview in the browser tab', onclick: () => void window.lmx.browserNav('preview', s.path!).then(() => setTab('browser')) }, icon('globe', 12)) : null,
-                  s.path ? h('button', { class: 'sp-icon-btn sm', type: 'button', title: 'Show in folder', onclick: () => deps.showItem(s.path!) }, icon('folder', 12)) : null,
+                  s.path && /\.html?$/i.test(s.path) ? h('button', { class: 'sp-icon-btn sm', type: 'button', title: 'Preview in the browser tab', onclick: (e: Event) => { halt(e); void window.lmx.browserNav('preview', s.path!).then(() => setTab('browser')); } }, icon('globe', 12)) : null,
+                  s.path && /\.(mp4|webm|mov|m4v)$/i.test(s.path) && deps.playVideo ? h('button', { class: 'sp-icon-btn sm', type: 'button', title: 'Play in the Media tab', onclick: (e: Event) => { halt(e); deps.playVideo!(s.path!); } }, icon('play', 12)) : null,
+                  s.path ? h('button', { class: 'sp-icon-btn sm', type: 'button', title: 'Show in folder', onclick: (e: Event) => { halt(e); deps.showItem(s.path!); } }, icon('folder', 12)) : null,
                   s.status === 'error' || s.status === 'denied' ? h('span', { class: 'sp-step-bad' }, icon('close', 11)) : null,
-                ),
-              ),
+                  has ? h('span', { class: 'sp-step-chev' }, icon('chevron', 12)) : null,
+                );
+                if (!shown) return [row];
+                const pre = h('pre', { class: 'sp-step-pre', 'data-k': k });
+                const text = (s.detail ?? '').length > 60_000 ? `${(s.detail ?? '').slice(0, 60_000)}\n…` : s.detail ?? '';
+                if (s.diff) for (const line of text.split('\n')) pre.append(h('span', { class: line.startsWith('+') ? 'tl add' : line.startsWith('-') ? 'tl del' : 'tl' }, line || ' '), '\n');
+                else pre.textContent = text;
+                return [row, pre];
+              }),
             )
           : null,
       );
@@ -261,8 +338,8 @@ export function createPanel(deps: PanelDeps) {
       for (const line of e.output.split('\n')) pre.append(h('span', { class: line.startsWith('+') ? 'tl add' : line.startsWith('-') ? 'tl del' : 'tl' }, line || ' '), '\n');
       return pre;
     };
-    termScroll.replaceChildren(
-      ...list.map((e) => {
+    const changed = swap(termScroll,
+      list.map((e) => {
         const live = e.status === 'running' || e.status === 'pending';
         return h('div', { class: `term-entry ${e.status} k-${e.kind ?? 'exec'}` },
           h('div', { class: 'term-cmd' },
@@ -276,13 +353,13 @@ export function createPanel(deps: PanelDeps) {
         );
       }),
     );
-    if (followTerm) requestAnimationFrame(() => (termScroll.scrollTop = termScroll.scrollHeight));
+    if (changed && followTerm) requestAnimationFrame(() => (termScroll.scrollTop = termScroll.scrollHeight));
     return termWrap;
   }
 
   function renderBrowser(): HTMLElement {
     const cur = browser.tabs[browser.active];
-    bpTabs.replaceChildren(
+    swap(bpTabs, [
       ...browser.tabs.map((t, i) =>
         h('div', { class: `bp-tab ${i === browser.active ? 'on' : ''}`, title: `${t.title}\n${t.url}`, onclick: () => void window.lmx.browserNav('switch', i) },
           t.loading ? h('span', { class: 'spinner-xs' }) : icon('globe', 12),
@@ -290,22 +367,22 @@ export function createPanel(deps: PanelDeps) {
           h('button', { class: 'bp-tab-x', type: 'button', title: 'Close tab', onclick: (e: Event) => { e.stopPropagation(); void window.lmx.browserNav('close', i); } }, icon('close', 11)),
         ),
       ),
-    );
-    bpTabs.append(h('button', { class: 'bp-newtab', type: 'button', title: 'New tab', onclick: () => void window.lmx.browserNav('newtab') }, icon('plus', 13)));
+      h('button', { class: 'bp-newtab', type: 'button', title: 'New tab', onclick: () => void window.lmx.browserNav('newtab') }, icon('plus', 13)),
+    ]);
     bpTabs.classList.toggle('hidden', browser.tabs.length < 1);
     if (editingUrl) return bpWrap;
     const u = cur ? hostOf(cur.url) : null;
     const status = browser.busy
       ? h('span', { class: 'bp-status live' }, h('span', { class: 'sp-dot' }), `AI is ${browser.busy}`)
       : cur ? h('span', { class: 'bp-status', title: 'Click into the page to use it yourself, for example to sign in' }, 'You can take over') : h('span');
-    bpBar.replaceChildren(
+    swap(bpBar, [
       h('button', { class: 'sp-icon-btn', type: 'button', title: 'Back', disabled: !cur, onclick: () => void window.lmx.browserNav('back') }, h('span', { class: 'mirror-x' }, icon('arrowRight', 14))),
       h('button', { class: 'sp-icon-btn', type: 'button', title: 'Forward', disabled: !cur, onclick: () => void window.lmx.browserNav('forward') }, icon('arrowRight', 14)),
       h('button', { class: 'sp-icon-btn', type: 'button', title: 'Reload', disabled: !cur, onclick: () => void window.lmx.browserNav('reload') }, icon('refresh', 14)),
       urlPill(cur?.url ?? '', u),
       status,
-    );
-    bpView.replaceChildren(...(browser.tabs.length ? [] : [empty('globe', 'Nothing open yet', 'When the AI uses the web, the page shows up here live. Click into it any time to take over, for example to sign in or finish a check.')]));
+    ]);
+    swap(bpView, browser.tabs.length ? [] : [empty('globe', 'Nothing open yet', 'When the AI uses the web, the page shows up here live. Click into it any time to take over, for example to sign in or finish a check.')]);
     return bpWrap;
   }
 
@@ -318,6 +395,7 @@ export function createPanel(deps: PanelDeps) {
     );
     const edit = () => {
       editingUrl = true;
+      sigs.delete(bpBar);
       const input = h('input', { class: 'bp-url-input', type: 'text', spellcheck: 'false', value: url, placeholder: 'Search or type an address' }) as HTMLInputElement;
       const done = (go: boolean) => {
         if (!editingUrl) return;
@@ -382,14 +460,170 @@ export function createPanel(deps: PanelDeps) {
     );
   }
 
+  let video: PanelVideo | null = null;
+  const vidEl = h('video', { class: 'vp-video', controls: true, playsinline: true, preload: 'auto' }) as HTMLVideoElement;
+  const vpTime = h('span', { class: 'vp-time' }, '0:00.00');
+  const vpPlay = h('button', { class: 'sp-icon-btn', type: 'button', title: 'Play or pause (Space)' }, icon('play', 14)) as HTMLButtonElement;
+  const vpLoop = h('button', { class: 'sp-icon-btn', type: 'button', title: 'Loop' }, icon('repeat', 14)) as HTMLButtonElement;
+  const vpSpeed = h('select', { class: 'vp-speed', title: 'Playback speed' }, ...[0.25, 0.5, 1, 1.5, 2].map((r) => h('option', { value: String(r), selected: r === 1 }, `${r}×`))) as HTMLSelectElement;
+  const vpInfo = h('div', { class: 'vp-info' });
+  const step = (dir: number) => {
+    if (!video) return;
+    vidEl.pause();
+    const f = 1 / Math.max(1, video.fps || 30);
+    vidEl.currentTime = Math.max(0, Math.min(vidEl.duration || video.duration, vidEl.currentTime + dir * f));
+  };
+  const syncPlay = () => vpPlay.replaceChildren(icon(vidEl.paused ? 'play' : 'pause', 14));
+  const syncTime = () => {
+    vpTime.textContent = `${clock(vidEl.currentTime)} / ${clock(vidEl.duration || video?.duration || 0)}`;
+  };
+  vpPlay.addEventListener('click', () => void (vidEl.paused ? vidEl.play() : vidEl.pause()));
+  vpLoop.addEventListener('click', () => {
+    vidEl.loop = !vidEl.loop;
+    vpLoop.classList.toggle('on', vidEl.loop);
+  });
+  vpSpeed.addEventListener('change', () => {
+    vidEl.playbackRate = Number(vpSpeed.value) || 1;
+  });
+  for (const ev of ['play', 'pause', 'ended']) vidEl.addEventListener(ev, syncPlay);
+  for (const ev of ['timeupdate', 'seeked', 'loadedmetadata']) vidEl.addEventListener(ev, syncTime);
+  vidEl.addEventListener('loadedmetadata', () => {
+    if (!video || (video.width && video.duration)) return;
+    video = { ...video, width: video.width || vidEl.videoWidth, height: video.height || vidEl.videoHeight, duration: video.duration || vidEl.duration || 0 };
+    if (open && tab === 'media') renderVideo();
+  });
+  vidEl.addEventListener('error', () => {
+    if (video) vpInfo.replaceChildren(h('div', { class: 'vp-name' }, video.name), h('div', { class: 'vp-meta bad' }, 'This video could not be played. The file may have been moved or deleted.'));
+  });
+  const imgEl = h('img', { class: 'vp-img', alt: '' }) as HTMLImageElement;
+  const vpStage = h('div', { class: 'vp-stage' }, vidEl, imgEl);
+  const folderBtn = h('button', { class: 'sp-icon-btn', type: 'button', title: 'Show in folder', onclick: () => video && deps.showItem(video.path) }, icon('folder', 14));
+  const vpBar = h('div', { class: 'vp-bar' },
+    h('button', { class: 'sp-icon-btn', type: 'button', title: 'Previous frame (←)', onclick: () => step(-1) }, icon('stepback', 14)),
+    vpPlay,
+    h('button', { class: 'sp-icon-btn', type: 'button', title: 'Next frame (→)', onclick: () => step(1) }, icon('stepfwd', 14)),
+    vpTime,
+    h('span', { class: 'vp-spacer' }),
+    vpSpeed,
+    vpLoop,
+    folderBtn,
+  );
+  const imBar = h('div', { class: 'vp-bar' },
+    h('span', { class: 'vp-spacer' }),
+    h('button', { class: 'sp-icon-btn', type: 'button', title: 'Copy image', onclick: () => video && deps.copyImage?.(video.path) }, icon('copy', 14)),
+    h('button', { class: 'sp-icon-btn', type: 'button', title: 'Show in folder', onclick: () => video && deps.showItem(video.path) }, icon('folder', 14)),
+  );
+  const vpRecent = h('div', { class: 'vp-recent' });
+  const vpWrap = h('div', { class: 'vp', tabindex: '0' }, vpStage, vpBar, imBar, vpInfo, vpRecent);
+  const vpRecentWrap = h('div', { class: 'vp' });
+  const thumbCache = new Map<string, Promise<string | null>>();
+  const thumbOf = (p: string) => {
+    let u = thumbCache.get(p);
+    if (!u) {
+      u = window.lmx.mediaUrl(p).catch(() => null);
+      thumbCache.set(p, u);
+    }
+    return u;
+  };
+  function renderRecent() {
+    const list = (deps.media?.() ?? []).slice(0, 24);
+    const sig = list.map((m) => `${m.path}|${m.thumb ?? ''}|${video?.path === m.path ? 1 : 0}`).join('\n');
+    if (sigs.get(vpRecent) === sig) return;
+    sigs.set(vpRecent, sig);
+    if (!list.length) {
+      vpRecent.replaceChildren();
+      return;
+    }
+    vpRecent.replaceChildren(
+      h('div', { class: 'sp-label' }, 'Recent'),
+      h('div', { class: 'vp-grid' },
+        ...list.map((m) => {
+          const img = h('img', { alt: '' }) as HTMLImageElement;
+          const src = m.thumb ?? (m.kind === 'image' ? m.path : null);
+          const cell = h('button', { class: `vp-cell ${video?.path === m.path ? 'on' : ''}`, type: 'button', title: m.name, 'data-path': m.path, onclick: () => deps.openMedia?.(m) }, img, m.kind === 'video' ? h('span', { class: 'vp-cell-ic' }, icon('play', 11)) : null);
+          img.addEventListener('error', () => cell.remove());
+          if (src) void thumbOf(src).then((u) => (u ? (img.src = u) : cell.remove()));
+          else cell.remove();
+          return cell;
+        }),
+      ),
+    );
+    const paths = list.map((m) => m.path);
+    void window.lmx.existing?.(paths).then((found) => {
+      const ok = new Set(found);
+      vpRecent.querySelectorAll<HTMLElement>('.vp-cell').forEach((el) => {
+        if (!ok.has(el.dataset.path ?? '')) el.remove();
+      });
+    }).catch(() => {});
+  }
+  vpWrap.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLSelectElement || video?.kind === 'image') return;
+    if (e.key === ' ') {
+      e.preventDefault();
+      void (vidEl.paused ? vidEl.play() : vidEl.pause());
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      step(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      step(1);
+    }
+  });
+
+  function renderVideo(): HTMLElement {
+    if (!video) {
+      const recent = deps.media?.() ?? [];
+      if (!recent.length) return empty('image', 'No media yet', 'Images and videos you make show up here. Videos play with frame-by-frame stepping.');
+      renderRecent();
+      if (vpRecent.parentNode !== vpRecentWrap) vpRecentWrap.append(vpRecent);
+      return vpRecentWrap;
+    }
+    if (vpRecent.parentNode !== vpWrap) vpWrap.append(vpRecent);
+    const isImg = video.kind === 'image';
+    const mb = video.bytes ? `${(video.bytes / 1024 / 1024).toFixed(1)} MB` : '';
+    vidEl.classList.toggle('hidden', isImg);
+    imgEl.classList.toggle('hidden', !isImg);
+    vpBar.classList.toggle('hidden', isImg);
+    imBar.classList.toggle('hidden', !isImg);
+    vpInfo.replaceChildren(
+      h('div', { class: 'vp-name', title: video.path }, video.name),
+      h('div', { class: 'vp-meta' }, (isImg ? [`${video.width}×${video.height}`, mb] : [`${video.width}×${video.height}`, `${video.fps} fps`, `${video.duration.toFixed(1)} s`, mb, video.codec ?? '', video.audio === false ? 'No sound' : video.audio ? 'With music' : '']).filter(Boolean).join(' · ')),
+    );
+    vpStage.style.aspectRatio = video.width && video.height ? `${video.width} / ${video.height}` : isImg ? '1 / 1' : '16 / 9';
+    vpStage.classList.toggle('tall', video.height > video.width);
+    if (!isImg) {
+      syncPlay();
+      syncTime();
+    }
+    renderRecent();
+    return vpWrap;
+  }
+
   function render() {
     if (!open) return;
     renderTabs();
+    if (queued) {
+      clearTimeout(queued);
+      queued = null;
+    }
     const keep = [...body.querySelectorAll('.sp-scroll, .term-scroll')].map((n) => (n as HTMLElement).scrollTop);
-    const view = tab === 'tasks' ? renderTasks() : tab === 'terminal' ? renderTerminal() : tab === 'browser' ? renderBrowser() : renderContext();
-    if (body.firstChild !== view) {
-      body.replaceChildren(view);
-      if (tab !== 'terminal') [...body.querySelectorAll('.sp-scroll')].forEach((n, i) => ((n as HTMLElement).scrollTop = keep[i] ?? 0));
+    const keepPre = new Map([...body.querySelectorAll<HTMLElement>('.sp-step-pre')].map((n) => [n.dataset.k ?? '', n.scrollTop] as const));
+    const view = tab === 'tasks' ? renderTasks() : tab === 'terminal' ? renderTerminal() : tab === 'browser' ? renderBrowser() : tab === 'media' ? renderVideo() : renderContext();
+    const fixed = view === termWrap || view === bpWrap || view === vpWrap || view === vpRecentWrap;
+    if (fixed) {
+      if (body.firstChild !== view) {
+        body.replaceChildren(view);
+        sigs.delete(body);
+      }
+    } else {
+      const sig = `${tab}|${norm(view.outerHTML)}`;
+      if (sigs.get(body) !== sig || body.firstChild === null) {
+        sigs.set(body, sig);
+        body.replaceChildren(view);
+        [...body.querySelectorAll('.sp-scroll')].forEach((n, i) => ((n as HTMLElement).scrollTop = keep[i] ?? 0));
+        body.querySelectorAll<HTMLElement>('.sp-step-pre').forEach((n) => (n.scrollTop = keepPre.get(n.dataset.k ?? '') ?? 0));
+        tickTimes();
+      }
     }
     syncBounds();
   }
@@ -435,7 +669,7 @@ export function createPanel(deps: PanelDeps) {
     },
     render,
     renderIf(t: PanelTab | PanelTab[]) {
-      if (open && (Array.isArray(t) ? t.includes(tab) : t === tab)) render();
+      if (open && (Array.isArray(t) ? t.includes(tab) : t === tab)) queueRender();
       else if (open) renderTabs();
     },
     browser(s: BrowserInfo) {
@@ -444,6 +678,36 @@ export function createPanel(deps: PanelDeps) {
         renderTabs();
         if (tab === 'browser') render();
       }
+    },
+    playVideo(v: PanelVideo, autoplay = true) {
+      if (v.kind === 'image') {
+        vidEl.pause();
+        video = v;
+        imgEl.src = v.url;
+        setOpen(true, 'media');
+        return;
+      }
+      const same = video?.url === v.url;
+      video = v;
+      if (!same) {
+        vidEl.src = v.url;
+        vidEl.load();
+      } else {
+        vidEl.currentTime = 0;
+      }
+      setOpen(true, 'media');
+      if (autoplay) void vidEl.play().catch(() => {});
+      vpWrap.focus({ preventScroll: true });
+    },
+    get video() {
+      return video;
+    },
+    clearVideo() {
+      video = null;
+      vidEl.pause();
+      vidEl.removeAttribute('src');
+      vidEl.load();
+      if (open && tab === 'media') render();
     },
     wasOpen: () => store.load<boolean>('panelOpen', false),
   };

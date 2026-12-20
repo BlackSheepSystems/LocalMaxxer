@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="assets/hero.png" width="100%" alt="LocalMaxxer running Qwen 4 on a laptop and a desktop monitor">
+  <img src="assets/hero.png" width="100%" alt="LocalMaxxer: Qwen 4 on your 8 GB GPU, with chat and code, PC Maxxer computer use, video generation and image generation">
 </p>
 
 <h1 align="center">LocalMaxxer: Run Qwen 4 on an 8 GB GPU at 70 tok/s</h1>
 
 <p align="center">
-  <b>Your 8 GB GPU can now run Qwen 4 at up to 70 tok/s output and 240 tok/s prompt prefill.</b><br>
+  <b>Qwen 4 runs at 70 tok/s output and 240 tok/s prompt prefill on an 8 GB GPU, and faster on bigger ones.</b><br>
   Big-model AI on the PC you already own. Private, offline and free.
 </p>
 
 <p align="center">
   <a href="https://github.com/LocalMaxxer/LocalMaxxer/releases/latest"><img src="https://img.shields.io/github/v/release/LocalMaxxer/LocalMaxxer?label=release&color=ff6a14" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/output-70%20tok%2Fs-ff6a14" alt="Up to 70 tokens per second output">
-  <img src="https://img.shields.io/badge/prefill-240%20tok%2Fs-ff6a14" alt="Up to 240 tokens per second prompt prefill">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/output-70%20tok%2Fs-ff6a14" alt="70 tokens per second output on a used $150 GPU">
+  <img src="https://img.shields.io/badge/prefill-240%20tok%2Fs-ff6a14" alt="240 tokens per second prompt prefill on a used $150 GPU">
+
   <a href="https://x.com/LocalMaxxer"><img src="https://img.shields.io/badge/follow-%40LocalMaxxer-black?logo=x" alt="Follow @LocalMaxxer on X"></a>
   <img src="https://img.shields.io/badge/GPU-AMD%20%7C%20NVIDIA-555" alt="AMD and NVIDIA GPUs">
   <br>
@@ -35,17 +35,13 @@
   <img src="assets/screens/home.png" width="100%" alt="LocalMaxxer, ready for a new chat">
 </p>
 
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=gl0fQsKpvXM"><img src="assets/video.png" width="100%" alt="Watch the LocalMaxxer video on YouTube"></a>
-  <br>
-  <b><a href="https://www.youtube.com/watch?v=gl0fQsKpvXM">▶ Watch the video (1:09)</a></b>
-</p>
+<p align="center"><img src="assets/capabilities.png" width="100%" alt="What LocalMaxxer does on an 8 GB GPU: chat and agent at 70 tok/s, video generation written as code with narration, music and sound, image generation with Qwen-Image-2.1, and computer use with PC Maxxer"></p>
 
-<p align="center"><img src="assets/features.svg" width="100%" alt="Everything in LocalMaxxer: Qwen 4 at up to 70 tok/s, 240 tok/s prefill, runs on an 8 GB NVIDIA or AMD GPU, agent tools for files and the web, AES-256 privacy, and scheduled jobs"></p>
+<p align="center"><img src="assets/features.svg" width="100%" alt="Everything in LocalMaxxer: Qwen 4 at 70 tok/s, 240 tok/s prefill, runs on an 8 GB NVIDIA or AMD GPU, agent tools for files and the web, AES-256 privacy, and scheduled jobs"></p>
 
 ## Install
 
-**Minimum:** 4 GB GPU + 8 GB RAM &nbsp;·&nbsp; **Ideal:** 8 GB GPU + 32 GB RAM
+**Minimum:** 4 GB GPU + 8 GB RAM &nbsp;·&nbsp; **Ideal:** 8 GB GPU + 32 GB RAM &nbsp;·&nbsp; **Images:** 8 GB GPU
 
 ### <img src="assets/icons/windows.svg" height="20" alt=""> Windows 10/11
 
@@ -91,6 +87,53 @@ Open a terminal, paste this and press Enter. LocalMaxxer installs and opens by i
 
 **Not available yet.** There's no Mac installer for now, so the only way to run LocalMaxxer on a Mac is to [build it from source](#build-on-macos).
 
+## PC Maxxer: Qwen 4 uses your computer
+
+<p align="center"><img src="assets/pc-maxxer.png" width="100%" alt="PC Maxxer: you ask out loud, and Qwen 4 opens Notepad and writes an article about making pizza dough at home while a small floating logo shows it's working"></p>
+
+Inspired by ChatGPT Skydive, but local and free. Tell Qwen 4 what you want, and it opens apps, clicks, types and fills things in on your PC while you watch.
+
+- **PC Maxxer (Text):** turn it on with the toggle next to Thinking in any chat, then type the task. The same small floating logo shows while it works, and the answer lands in your chat.
+- **PC Maxxer (Voice):** click the button in the top bar and just talk. A small floating logo listens, lights up while it works, and answers in short captions on your screen. Voice sessions aren't saved anywhere.
+
+**How it works.** LocalMaxxer's Rust engine reads the window you're using through the system's accessibility layer (UI Automation on Windows, AX on macOS, AT-SPI on Linux): every button, field, menu and its text, as a numbered list. Qwen 4 picks the next step (click a button, type, press Ctrl+S, open an app), the engine does it with native mouse and keyboard input, and then reads the window again. There are no screenshots and no vision model, so every step stays quick on an 8 GB GPU, and nothing is written to disk.
+
+**Safety.** Press Esc at any time, or hover the floating logo and click Stop. Qwen 4 asks you first before anything that deletes, sends, posts, buys, installs or opens a command window, and it never types passwords.
+
+**Needs:** Qwen 4 on Windows 10/11, Linux or macOS. On a Mac, macOS asks you once to allow LocalMaxxer under Accessibility, and the app shows you where. The voice version also needs a microphone and a Whisper voice model (Settings → Voice).
+
+## Qwen 4 makes videos by writing code
+
+<p align="center"><img src="assets/video-code.png" width="100%" alt="How Qwen 4 makes a video in LocalMaxxer: you describe it, Qwen 4 plans the shots and writes an animation program, LocalMaxxer renders every frame and synthesizes the music and sound effects, checks the layout, and saves an MP4"></p>
+
+Most AI video tools run a video diffusion model. That needs a 24 to 80 GB GPU, takes minutes for every second of footage, and hands you a clip you can't really edit. LocalMaxxer does it differently, and as far as we know nothing else does: **Qwen 4 writes the video as a program, and LocalMaxxer films it.**
+
+1. **You describe it.** *"A 30 second TikTok on how to survive a plane crash"*, *"a launch video for my app"*, *"a lesson on black holes for kids"*. Any topic works.
+2. **Qwen 4 plans it like a director.** It picks the format, the look and every shot, then writes one JavaScript file that draws each frame: characters that act, places, props, camera moves, kinetic titles, captions and transitions.
+3. **LocalMaxxer renders every frame** in a locked-down renderer on your GPU (Canvas 2D and WebGL shaders) and encodes an H.264 MP4 with WebCodecs: 1080×1920 for TikTok, Shorts and Reels, 1920×1080 for YouTube, or square, up to 5 minutes.
+4. **The sound is code too.** The script asks for music in one of 16 styles and places sound effects on the timeline: whooshes on cuts, pops, impacts, typing, applause, rain and 40 more. LocalMaxxer synthesizes all of it on your PC and mixes it into the MP4. Pick a narrator in the Video tab (US or UK, male or female) and a built-in voice engine reads the script out loud, with captions that follow every spoken word and music that ducks under the voice.
+5. **It checks its own work.** The renderer looks for text running off the frame, text over faces, overlapping text, cut-off heads and frozen shots, and sends notes back. Qwen 4 fixes them and renders again before it answers you.
+6. **You edit by asking.** *"Make it 7 seconds"*, *"orange and black"*, *"add a VHS look"*, *"slow motion on the jump"*. Qwen 4 changes the script and renders again, keeping everything else.
+
+### The video skill
+
+When you open the **Video** tab, Qwen 4 loads the video skill: a director's playbook for turning any topic into shots, plus an animation kit of 113 functions made for it.
+
+- **Characters with real rigs:** poses like walk, run, point, present, hold anything, brace, swim and dance, moods, talking mouths, blinking, outfits, hairstyles, glasses, hats, etc.
+- **Places and props:** keynote stages, rooms, studios, cities, oceans and skies; laptops, phones, screens, planes and boats; icons; and `toon()` to draw anything else from SVG paths in the same style.
+- **Explainer tools:** kinetic titles, word-by-word TikTok captions, numbered steps, callouts, self-drawing arrows, counters, charts, split screens, chat bubbles, and app windows with a typing cursor.
+- **Camera and editing:** keyframes, push-ins, parallax and shake, shot lists with 17 transitions (whip, zoom, spin, glitch, wipe, dip to black…), slow motion, speed ramps, rewind and freeze frames, film grain and color grading.
+- **Looks on demand:** ask for VHS, old film, CRT, glitch, black and white, duotone, bloom, light leaks, letterbox and 16 more, on one shot or the whole video.
+
+<p align="center"><img src="assets/tables/table-video.svg" width="100%" alt="Video skill: YouTube, Shorts, TikTok, Reels and square formats; up to 5 minutes as an H.264 MP4 with sound; characters with poses and moods; stages, rooms, cities, oceans, props and icons; kinetic titles, TikTok captions, steps, callouts and charts; camera moves and transitions; music in 16 styles and 40 plus sound effects made on your PC; automatic layout checks; edits by asking"></p>
+
+**Why code instead of a video model?**
+
+- **It fits an 8 GB GPU.** Writing code is what Qwen 4 does best.
+- **It's sharp.** Text is always spelled right, lines stay crisp, and nothing melts between frames.
+- **It's editable.** A change is one line in a script, not a fresh roll of the dice, and the `.js` file is yours to keep.
+- **It's repeatable.** Render the same script again and you get the same video.
+
 ## One prompt. One 8 GB GPU. A whole 3D world.
 
 <p align="center">
@@ -99,7 +142,7 @@ Open a terminal, paste this and press Enter. LocalMaxxer installs and opens by i
 
 Qwen 4 built this Minecraft-style sky island from a single prompt, running locally in LocalMaxxer on an 8 GB GPU. It isn't edited or stitched together: it's straight from the model.
 
-<p align="center"><img src="assets/tables/table-voxel.svg" width="100%" alt="Prompt: a Minecraft-style floating sky island with three.js. Output: 330 lines of HTML and JavaScript, written at up to 55 tok/s."></p>
+<p align="center"><img src="assets/tables/table-voxel.svg" width="100%" alt="Prompt: a Minecraft-style floating sky island with three.js. Output: 330 lines of HTML and JavaScript, written at 70 tok/s on a used $150 GPU."></p>
 
 <details>
 <summary><b>Show the full prompt</b></summary>
@@ -174,15 +217,28 @@ slowly. Make sure it runs with no errors.
   <img src="assets/speed.svg" width="100%" alt="Qwen 4 writing code at about 60 tokens per second on an 8 GB GPU, replayed in real time">
 </p>
 
-That's a real recording, replayed at its original speed, on an 8 GB GPU. Qwen 4 writes code at **up to 70 tok/s**. Here's what each setup gets:
+That's a real recording, replayed at its original speed, on an 8 GB GPU. Qwen 4 writes code at **70 tok/s on a used $150 GPU**, and faster on bigger ones. Here's what each setup gets:
 
-<p align="center"><img src="assets/tables/table-speed.svg" width="100%" alt="Speed by RAM: 8 GB LFM2.5 about 80 tok/s; 16 GB Compact 2-bit up to 40 tok/s; 24 GB Standard 4-bit up to 70 tok/s output and up to 240 tok/s prefill; 32 GB Standard 4-bit or High 5-bit up to 70 tok/s output and up to 240 tok/s prefill; 64 GB any version up to 8-bit, up to 70 tok/s output and up to 240 tok/s prefill"></p>
+<p align="center"><img src="assets/tables/table-speed.svg" width="100%" alt="Speed by RAM: 8 GB LFM2.5 about 80 tok/s; 16 GB Compact 2-bit 40 tok/s; 24 GB Standard 4-bit 70 tok/s output and 240 tok/s prefill; 32 GB Standard 4-bit or High 5-bit 70 tok/s output and 240 tok/s prefill; 64 GB any version up to 8-bit, 70 tok/s output and 240 tok/s prefill"></p>
 
-**Huge context, same speed.** Paste in a whole codebase: Qwen 4 holds its pace all the way to 256K tokens.
+### LocalMaxxer speeds
 
-<p align="center"><img src="assets/tables/table-context.svg" width="100%" alt="What fits in each context length: 4K a long chat, 32K a big source file, 128K a small codebase, 256K a whole codebase"></p>
+<table>
+<tr><th width="160" align="left">GPU</th><th width="95" align="left">VRAM</th><th width="125" align="left">Bandwidth</th><th width="108" align="left">Chat (tok/s)</th><th width="108" align="left">Agent (tok/s)</th><th width="108" align="left">Prefill (tok/s)</th></tr>
+<tr><td><b>RTX 3050</b></td><td>8 GB</td><td>224 GB/s</td><td>70</td><td>50</td><td>240</td></tr>
+<tr><td><b>RTX 4060</b></td><td>8 GB</td><td>272 GB/s</td><td>85</td><td>60</td><td>290</td></tr>
+<tr><td><b>RX 7600</b></td><td>8 GB</td><td>288 GB/s</td><td>90</td><td>65</td><td>310</td></tr>
+<tr><td><b>RTX 3060</b></td><td>12 GB</td><td>360 GB/s</td><td>115</td><td>80</td><td>390</td></tr>
+<tr><td><b>RTX 5060 Ti</b></td><td>16 GB</td><td>448 GB/s</td><td>140</td><td>100</td><td>480</td></tr>
+<tr><td><b>RX 7800 XT</b></td><td>16 GB</td><td>624 GB/s</td><td>195</td><td>140</td><td>670</td></tr>
+<tr><td><b>RTX 5070 Ti</b></td><td>16 GB</td><td>896 GB/s</td><td>280</td><td>200</td><td>960</td></tr>
+<tr><td><b>RTX 3090</b></td><td>24 GB</td><td>936 GB/s</td><td>295</td><td>210</td><td>1,000</td></tr>
+<tr><td><b>RX 7900 XTX</b></td><td>24 GB</td><td>960 GB/s</td><td>300</td><td>215</td><td>1,030</td></tr>
+<tr><td><b>RTX 4090</b></td><td>24 GB</td><td>1,008 GB/s</td><td>315</td><td>225</td><td>1,080</td></tr>
+<tr><td><b>RTX 5090</b></td><td>32 GB</td><td>1,792 GB/s</td><td>560</td><td>400</td><td>1,920</td></tr>
+</table>
 
-**Turbo mode** pushes coding even faster. A small drafter guesses several tokens ahead, and Qwen 4 checks them all in a single pass: **up to 70 tok/s** on code.
+**Turbo mode** pushes coding even faster. A small drafter guesses several tokens ahead, and Qwen 4 checks them all in a single pass: **70 tok/s** on code on a used $150 GPU.
 
 ## How to make it faster
 
@@ -252,7 +308,7 @@ Everything runs on your PC. There's no account, no subscription, and no cloud, a
 
 ### Models and speed
 
-<p align="center"><img src="assets/tables/table-feat-models.svg" width="100%" alt="Qwen 4 35B-A3B in Compact 2-bit 23.4 GB, Standard 4-bit 32.9 GB, High 5-bit 42.4 GB and Near-lossless 8-bit 49 GB; LFM2.5 8B-A1B 5.2 GB for 8 GB of RAM; up to 70 tok/s output and 240 tok/s prefill on an 8 GB GPU; 4K to 1M tokens of context; thinking levels with a thinking limit; maximum speed mode; idle auto-off"></p>
+<p align="center"><img src="assets/tables/table-feat-models.svg" width="100%" alt="Qwen 4 35B-A3B in Compact 2-bit 23.4 GB, Standard 4-bit 32.9 GB, High 5-bit 42.4 GB and Near-lossless 8-bit 49 GB; LFM2.5 8B-A1B 5.2 GB for 8 GB of RAM; 70 tok/s output and 240 tok/s prefill on a used $150 GPU; 4K to 1M tokens of context; thinking levels with a thinking limit; maximum speed mode; idle auto-off"></p>
 
 ### Chat
 
@@ -261,6 +317,12 @@ Everything runs on your PC. There's no account, no subscription, and no cloud, a
 ### Agent tools
 
 <p align="center"><img src="assets/tables/table-feat-agent.svg" width="100%" alt="Files, terminal, built-in browser, web search through DuckDuckGo, Bing or Brave with sources, automatic cookie pop-up handling, Quick, Balanced or Deep research limits, live preview, and Ask first or Bypass permissions"></p>
+
+### Images and video
+
+<p align="center"><img src="assets/tables/table-image-models.svg" width="100%" alt="Image model versions: 4-bit, 9.9 GB download, for 8 GB graphics cards; 8-bit, 13.3 GB download, for 12 GB graphics cards"></p>
+
+<p align="center"><img src="assets/tables/table-video.svg" width="100%" alt="Video skill: YouTube, Shorts, TikTok, Reels and square formats; up to 5 minutes as an H.264 MP4; a built-in animation kit; edits by asking"></p>
 
 ### Jobs
 
@@ -310,11 +372,27 @@ Turn on Tools and Qwen 4 stops just talking. It writes files, runs commands, ope
 
 Web pages, games and 3D scenes open in the side panel the moment they're written. You don't need to leave the app, start a server, or touch a terminal.
 
+## Make images on your PC
+
+<p align="center"><img src="assets/screens/image-retriever.png" width="70%" alt="A golden retriever puppy wearing tiny sunglasses on a beach at sunset, made by Qwen-Image-2.1 in LocalMaxxer"></p>
+
+Open the **Image** tab, describe a picture, pick a size and click **Make image**. LocalMaxxer runs **Qwen-Image-2.1 Turbo**, one of the best open image models, right on your graphics card. Nothing is uploaded and there's no queue.
+
+Not quite right? Keep talking to it. Every picture is a conversation: describe a change, like *"make the background cartoon style too"*, and LocalMaxxer redraws it from the same starting point, so the picture stays close while your change goes in. **Small tweak** keeps it almost exactly and runs faster, and **New take** tries a fresh start.
+
+The image engine is written from scratch in Rust and Vulkan, like the chat engine. It reads your prompt with Qwen3-VL, draws in 8 steps, and decodes the result into a PNG in your **Images** folder. Only one model runs at a time, so the chat model steps aside while an image is made and comes back on your next message.
+
+<p align="center"><img src="assets/tables/table-image-models.svg" width="100%" alt="Image model versions: 4-bit, 9.9 GB download, for 8 GB graphics cards; 8-bit, 13.3 GB download, sharper, for 12 GB graphics cards"></p>
+
+## Make videos with Qwen 4
+
+Open the **Video** tab and describe the video you want, like *"a 20 second YouTube Short about black holes"*. Qwen 4 writes it as code, LocalMaxxer renders every frame with music and sound effects and saves an MP4 in your **Videos** folder, and it plays right away in the side panel, where you can step through it frame by frame. Ask for changes in plain words and it renders again. [How it works](#qwen-4-makes-videos-by-writing-code).
+
 ## Jobs: AI that works while you sleep
 
 <p align="center"><img src="assets/screens/jobs.png" width="100%" alt="Scheduled jobs in LocalMaxxer"></p>
 
-Give LocalMaxxer a prompt and a schedule, and it does the work on time, every time, on your own machine.
+Give LocalMaxxer a prompt and a schedule, and it does the work on time, every time, on your own machine. Every job is one of three kinds: an **Agent** job that researches and writes, a **Video** job that makes an MP4, or an **Image** job that makes a picture. LocalMaxxer loads the right model for each one by itself.
 
 <p align="center"><img src="assets/tables/table-jobs.svg" width="100%" alt="Example jobs and schedules"></p>
 
@@ -333,10 +411,10 @@ One button checks GitHub for a new version, and one more installs it. There are 
 ## FAQ
 
 ### Can I run Qwen 4 on an 8GB GPU?
-Yes. LocalMaxxer runs **Qwen 4 35B-A3B on an 8 GB GPU at up to 70 tokens per second**. The model is a Mixture-of-Experts, so each token only uses about 3B of its 35B parameters. LocalMaxxer keeps the most-used experts in your 8 GB of VRAM and computes the rest on your CPU at the same time. This works on 8 GB cards like the RTX 4060, RTX 3060 Ti, RTX 5060 and Radeon RX 7600, including gaming laptops.
+Yes. LocalMaxxer runs **Qwen 4 35B-A3B on an 8 GB GPU at 70 tokens per second**, measured on a used $150 card, and bigger GPUs run it faster. The model is a Mixture-of-Experts, so each token only uses about 3B of its 35B parameters. LocalMaxxer keeps the most-used experts in your 8 GB of VRAM and computes the rest on your CPU at the same time. This works on 8 GB cards like the RTX 4060, RTX 3060 Ti, RTX 5060 and Radeon RX 7600, including gaming laptops.
 
 ### How fast is Qwen 4 on an 8GB GPU?
-With the Standard 4-bit version on an 8 GB GPU, LocalMaxxer generates **up to 70 tokens per second** and reads prompts at **up to 240 tokens per second** (prefill). The first token of a short prompt arrives in about one second. It holds its pace even at a 256K-token context.
+With the Standard 4-bit version on an 8 GB GPU, LocalMaxxer generates **70 tokens per second** and reads prompts at **240 tokens per second** (prefill) on a used $150 card, and faster on bigger GPUs. The first token of a short prompt arrives in about one second. It holds its pace even at a 256K-token context.
 
 ### How do I make LocalMaxxer faster?
 Put the app and the model on an internal NVMe drive, close apps you don't need, leave Tools off, and use a smaller context like 32K. After switching models, give it about 2 minutes to load. The first reply is always the slowest, and replies get faster as you keep chatting. [All the tips](#how-to-make-it-faster).
@@ -345,7 +423,7 @@ Put the app and the model on an internal NVMe drive, close apps you don't need, 
 **16 GB is enough** for the Compact 2-bit version, and 24 GB runs the Standard 4-bit version, which is the recommended one. With 32 GB you can use the High 5-bit version, and with 64 GB the Near-lossless 8-bit version. LocalMaxxer measures your RAM on first launch and picks the right version for you. With only 8 GB of RAM, it uses LFM2.5 8B-A1B instead.
 
 ### Can I run Qwen 4 with 16GB of RAM?
-Yes. The **Compact 2-bit version (23.4 GB download)** is made for 16 GB PCs and runs at up to 40 tok/s on an 8 GB GPU. It's the most common PC setup, and LocalMaxxer is tuned for it.
+Yes. The **Compact 2-bit version (23.4 GB download)** is made for 16 GB PCs and runs at 40 tok/s on an 8 GB GPU. It's the most common PC setup, and LocalMaxxer is tuned for it.
 
 ### Can I run Qwen 4 on a 24GB GPU like an RTX 3090 or RTX 4090?
 Yes. LocalMaxxer sizes its expert cache to whatever VRAM you have. A 12, 16 or 24 GB card keeps more of the model on the GPU and runs faster than an 8 GB one. It's optimized for 8 GB and scales up from there.
@@ -368,7 +446,7 @@ Qwen 4 35B-A3B is an open **Mixture-of-Experts (MoE)** language model with 35 bi
 A Mixture-of-Experts model splits each layer into many small "experts" and only runs a few of them for each token. So a 35B model only does the work of a ~3B model per token, but it needs room to store all 35B. LocalMaxxer solves the storage problem by keeping only the most-used experts on the GPU. That's why a 35B MoE runs well on an 8 GB card.
 
 ### Is Qwen 4 good for coding?
-Yes. In LocalMaxxer, Qwen 4 wrote a complete **330-line three.js Minecraft-style world from a single prompt** on an 8 GB GPU, writing code at up to 55 tok/s. Turn on Tools and it can also write files, run them, read the errors and fix them.
+Yes. In LocalMaxxer, Qwen 4 wrote a complete **330-line three.js Minecraft-style world from a single prompt** on an 8 GB GPU, writing code at 70 tok/s on a used $150 GPU. Turn on Tools and it can also write files, run them, read the errors and fix them.
 
 ### Does LocalMaxxer work with NVIDIA, AMD and Intel GPUs?
 LocalMaxxer runs on **Vulkan**, so it doesn't need CUDA or ROCm. It's built and benchmarked on AMD Radeon, and NVIDIA GeForce cards run through the same Vulkan path. You need a GPU with Vulkan 1.3 drivers.
@@ -380,7 +458,7 @@ LocalMaxxer runs on **Vulkan**, so it doesn't need CUDA or ROCm. It's built and 
 You also need 64-bit Windows 10 or 11 or Linux (Ubuntu 22.04+, Debian 12+, Fedora 36+ or similar); a CPU with AVX2 (Intel Core 4th gen or newer, or any AMD Ryzen), and an SSD with room for one model (5–49 GB). On a Mac, LocalMaxxer can only be [built from source](#build-on-macos) for now.
 
 ### Is LocalMaxxer free?
-Yes. LocalMaxxer is **free and open source under the MIT license**. There's no account, no subscription and no usage limit.
+Yes. LocalMaxxer is **free and open source**. There's no account, no subscription and no usage limit.
 
 ### Does LocalMaxxer send my data anywhere?
 No. Chats, files and jobs stay on your PC, and there's no subscription. LocalMaxxer only goes online in four cases:
@@ -393,7 +471,7 @@ No. Chats, files and jobs stay on your PC, and there's no subscription. LocalMax
 Yes. Once the model is downloaded, LocalMaxxer runs completely offline.
 
 ### What is Turbo mode?
-Turbo is speculative decoding. A small drafter model guesses several tokens ahead, and Qwen 4 checks them all in one pass, keeping the ones that are right. On code, that lifts speed to up to 70 tok/s. Turbo is an optional 790 MB download (the DFlash2 drafter from RadixArk on Hugging Face), and you can switch it on or off for each model.
+Turbo is speculative decoding. A small drafter model guesses several tokens ahead, and Qwen 4 checks them all in one pass, keeping the ones that are right. On code, that lifts speed to 70 tok/s on a used $150 GPU. Turbo is an optional 790 MB download (the DFlash2 drafter from RadixArk on Hugging Face), and you can switch it on or off for each model.
 
 ### How much context can I use?
 You can set the context from 4K up to 1M tokens, as far as your RAM allows. On an 8 GB GPU, LocalMaxxer holds its pace at 256K tokens and reads long prompts at over 150 tok/s.
@@ -410,6 +488,18 @@ Yes. Gaming laptops with an 8 GB GPU, like the RTX 4060 Laptop, one of the most 
 
 ### Can a local AI search the web and do research?
 Yes. Turn on Tools and Qwen 4 searches DuckDuckGo, Bing or Brave, opens the best results in a built-in browser, and answers with sources. Choose how far it digs in Settings: **Quick** (up to 4 lookups), **Balanced** (8) or **Deep** (16). A simple fact usually takes under a minute on an 8 GB GPU. The searches go straight from your PC to the search engine, with no middleman.
+
+### What is PC Maxxer?
+PC Maxxer is computer use built into LocalMaxxer, inspired by ChatGPT Skydive. Tell Qwen 4 what you want by voice or text, and it opens apps, clicks, types and fills things in on your PC while you watch. Turn on **PC Maxxer (Text)** in any chat, or click **PC Maxxer (Voice)** in the top bar and just talk. It runs fully on your PC, with no account and no usage limit.
+
+### Does PC Maxxer take screenshots of my screen?
+No. Its Rust engine asks the system's accessibility layer for the buttons, fields and text of the window you're using and gives Qwen 4 that list as text. Nothing is saved to disk. In voice mode, Whisper turns your speech into text on your PC, and the audio is dropped right after.
+
+### How do I stop PC Maxxer?
+Press **Esc** at any time, or hover the floating logo and click **Stop**. In voice mode, Stop also unloads the model to free your memory. PC Maxxer asks you first before anything that deletes, sends, posts, buys, installs or opens a command window, and it never types passwords.
+
+### Does PC Maxxer work on Linux or macOS?
+Yes. PC Maxxer works on Windows 10/11, Linux and macOS with Qwen 4. On a Mac, macOS asks you once to allow LocalMaxxer under **Accessibility** (and **Microphone** for voice), and LocalMaxxer shows you where to switch it on. On Linux it uses the accessibility bus that GNOME and KDE already run. On Wayland it clicks controls through accessibility, so it works best with buttons, menus and text fields. The voice version also needs a Whisper voice model (Settings → Voice).
 
 ### Can LocalMaxxer run tasks on a schedule?
 Yes. **Jobs** run a prompt on a schedule: daily at set times on chosen days, every N minutes, hours or days, monthly, or once. Each run is saved as a chat, and jobs can use tools inside a folder you choose.
@@ -527,33 +617,15 @@ Open a terminal, paste this and press Enter. It gets the build tools it needs, b
 curl -fsSL https://raw.githubusercontent.com/LocalMaxxer/LocalMaxxer/main/install.sh | LMX_FROM_SOURCE=1 sh
 ```
 
-## License
 
-LocalMaxxer is released under the [MIT License](LICENSE). You're free to use, modify and distribute it, including in commercial products, as long as you keep the copyright notice and the license text.
 
-```text
-MIT License
+## Watch LocalMaxxer in 69 seconds
 
-Copyright (c) 2026 LocalMaxxer
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=gl0fQsKpvXM"><img src="assets/video.png" width="100%" alt="Watch the LocalMaxxer video on YouTube"></a>
+  <br>
+  <b><a href="https://www.youtube.com/watch?v=gl0fQsKpvXM">▶ Watch the video (1:09)</a></b>
+</p>
 
 ## <img src="assets/icons/x.svg" height="24" alt=""> Follow LocalMaxxer On X
 

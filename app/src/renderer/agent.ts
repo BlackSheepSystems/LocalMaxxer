@@ -1,4 +1,4 @@
-import { h, icon } from './dom.js';
+import { h, icon, pcMark } from './dom.js';
 import { copyButton } from './markdown.js';
 
 export type StepStatus = 'prep' | 'pending' | 'ask' | 'running' | 'done' | 'error' | 'denied' | 'question';
@@ -25,6 +25,11 @@ export interface Step {
   answer?: string;
   chars?: number;
   live?: string;
+  pct?: number;
+  thumb?: string;
+  vw?: number;
+  vh?: number;
+  vdur?: number;
 }
 
 export interface ToolHandlers {
@@ -33,11 +38,31 @@ export interface ToolHandlers {
   showItem(path: string): void;
   showBrowser(): void;
   preview?(path: string): void;
+  playVideo?(path: string): void;
+  thumbUrl?(path: string): Promise<string | null>;
 }
 
-const KIND_ICON: Record<string, string> = { read: 'file', edit: 'edit', exec: 'terminal', web: 'globe', ask: 'info', other: 'agent' };
+const KIND_ICON: Record<string, string> = { read: 'file', edit: 'edit', exec: 'terminal', web: 'globe', ask: 'info', video: 'film', skill: 'spark', other: 'agent' };
+const kindIcon = (k: string): SVGElement => (k === 'pc' ? pcMark(15) : icon(KIND_ICON[k] ?? 'agent', 15));
+
+function videoCard(s: Step, on: ToolHandlers): HTMLElement | null {
+  if (s.kind !== 'video' || s.status !== 'done' || !s.path || !/\.(mp4|m4v|webm|mov)$/i.test(s.path) || !on.playVideo) return null;
+  const img = h('img', { class: 'vid-thumb', alt: '' }) as HTMLImageElement;
+  if (s.thumb && on.thumbUrl) void on.thumbUrl(s.thumb).then((u) => { if (u) img.src = u; else img.remove(); });
+  else img.remove();
+  const meta = [s.vdur ? `${s.vdur.toFixed(1)} s` : '', s.vw && s.vh ? `${s.vw}×${s.vh}` : ''].filter(Boolean).join(' · ');
+  return h('button', { class: `vid-card ${s.vh && s.vw && s.vh > s.vw ? 'tall' : ''}`, type: 'button', title: 'Play this video', onclick: () => on.playVideo!(s.path!) },
+    h('span', { class: 'vid-frame' }, img, h('span', { class: 'vid-play' }, icon('play', 18))),
+    h('span', { class: 'vid-text' }, h('span', { class: 'vid-name' }, fileOf(s.path)), meta ? h('span', { class: 'vid-meta' }, meta) : null),
+  );
+}
 
 export function summary(s: Step): string {
+  if (s.kind === 'skill') return `${s.status === 'running' ? 'Loading skill' : 'Loaded skill'} · ${s.label ?? 'Skill'}`;
+  if (s.kind === 'video' && (s.status === 'running' || s.status === 'pending') && !s.title) {
+    const what = fileOf(s.args?.path) || 'the video';
+    return `${s.args?.action === 'play' ? 'Opening' : 'Rendering'} ${what}${s.pct !== undefined ? ` · ${Math.round(s.pct * 100)}%` : ''}`;
+  }
   if (s.title) return s.title;
   const a = s.args ?? {};
   if (s.name === 'browser') {
@@ -60,6 +85,9 @@ function detailEl(text: string, diff: boolean): HTMLElement {
 }
 
 const openRows = new WeakSet<Step>();
+const rowStep = new WeakMap<HTMLElement, Step>();
+const rowShape = new WeakMap<HTMLElement, string>();
+const rowText = new WeakMap<HTMLElement, string>();
 
 function liveText(raw: string): string {
   const k = raw.lastIndexOf('<parameter=content>');
@@ -69,35 +97,90 @@ function liveText(raw: string): string {
   return t.replace(/<\/?[a-z_]*$/, '');
 }
 
+const PREP_VERB: Record<string, string> = { write: 'Writing', edit: 'Editing', read: 'Reading', find: 'Searching', shell: 'Preparing a command', browser: 'Preparing a web step', video: 'Preparing the render', ask: 'Writing a question' };
+
+function prepTitle(s: Step): string {
+  const file = fileOf(/<parameter=path>\n?([^<\n]+)/.exec(s.live ?? '')?.[1]?.trim());
+  const verb = PREP_VERB[s.name ?? ''] ?? (s.name ? `Preparing ${s.label ?? s.name}` : 'Preparing an action');
+  const what = file && (s.name === 'write' || s.name === 'edit' || s.name === 'read') ? ` ${file}` : s.name === 'write' || s.name === 'edit' ? ' a file' : '';
+  return `${verb}${what}…${s.chars ? ` ${Math.round(s.chars / 4)} tokens` : ''}`;
+}
+
+const titleOf = (s: Step): string => (s.status === 'prep' ? prepTitle(s) : summary(s));
+const contentOf = (s: Step): string => (s.status === 'prep' ? liveText(s.live ?? '') : s.status === 'ask' ? s.preview ?? '' : s.detail ?? '');
+const shapeOf = (s: Step): string => [s.status, s.kind, s.name, s.path ?? '', s.thumb ?? '', s.added ?? 0, s.removed ?? 0, s.ms ?? '', s.question ?? '', s.status === 'prep' ? '' : contentOf(s).length].join('|');
+
+function livePre(text: string): HTMLElement {
+  const pre = h('pre', { class: 'tool-pre live' });
+  pre.textContent = text;
+  return pre;
+}
+
+function followPre(pre: HTMLElement, text: string) {
+  const old = pre.textContent ?? '';
+  if (old === text) return;
+  const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  if (text.startsWith(old)) pre.append(text.slice(old.length));
+  else pre.textContent = text;
+  if (stick) pre.scrollTop = pre.scrollHeight;
+}
+
+export function patchToolRow(row: HTMLElement, s: Step): boolean {
+  if (rowStep.get(row) !== s || rowShape.get(row) !== shapeOf(s)) return false;
+  const title = row.querySelector(':scope > .tool-head > .tool-title');
+  const t = titleOf(s);
+  if (title && title.textContent !== t) title.textContent = t;
+  if (s.status === 'prep') {
+    const text = contentOf(s);
+    rowText.set(row, text);
+    const pre = row.querySelector<HTMLElement>(':scope > .tool-body > .tool-pre');
+    if (pre) followPre(pre, text);
+    else if (text) {
+      const note = row.querySelector(':scope > .tool-body > .tool-note');
+      const p = livePre(text);
+      if (note) note.replaceWith(p);
+      if (row.classList.contains('open')) p.scrollTop = p.scrollHeight;
+    }
+  }
+  return true;
+}
+
 export function toolRow(s: Step, on: ToolHandlers): HTMLElement {
   const busy = s.status === 'prep' || s.status === 'running' || s.status === 'pending';
   const stateIcon = busy ? h('span', { class: 'spinner-sm' }) : s.status === 'done' ? icon('check', 14) : s.status === 'ask' || s.status === 'question' ? icon('info', 14) : icon('close', 14);
   const isEdit = s.kind === 'edit';
   const delta = isEdit && (s.added || s.removed) ? h('span', { class: 'tool-delta' }, h('span', { class: 'plus' }, `+${s.added ?? 0}`), h('span', { class: 'minus' }, `−${s.removed ?? 0}`)) : null;
   const head = h('button', { class: 'tool-head', type: 'button' },
-    h('span', { class: 'tool-icon' }, icon(KIND_ICON[s.kind ?? 'other'] ?? 'agent', 15)),
-    h('span', { class: 'tool-title' }, s.status === 'prep' ? `Preparing ${s.name ? (s.label ?? s.name) : 'an action'}…${s.chars ? ` ${Math.round(s.chars / 4)} tokens` : ''}` : summary(s)),
+    h('span', { class: 'tool-icon' }, kindIcon(s.kind === 'skill' && s.args?.skill === 'pc' ? 'pc' : s.kind ?? 'other')),
+    h('span', { class: 'tool-title' }, titleOf(s)),
     delta,
     s.ms !== undefined && s.status === 'done' && s.ms > 1500 ? h('span', { class: 'tool-ms' }, `${(s.ms / 1000).toFixed(1)}s`) : null,
     h('span', { class: `tool-state ${s.status}` }, stateIcon),
     h('span', { class: 'think-chev' }, icon('chevron', 13)),
   );
-  const content = s.status === 'prep' ? liveText(s.live ?? '') : s.status === 'ask' ? s.preview ?? '' : s.detail ?? '';
+  const content = contentOf(s);
+  let row: HTMLElement | null = null;
   const body = h('div', { class: 'tool-body' },
-    content ? detailEl(content, isEdit || (s.status === 'ask' && isEdit)) : s.status === 'denied' ? h('div', { class: 'tool-note' }, 'You declined this action.') : h('div', { class: 'tool-note' }, s.status === 'done' ? 'No output.' : 'Working…'),
+    content ? (s.status === 'prep' ? livePre(content) : detailEl(content, isEdit || (s.status === 'ask' && isEdit))) : s.status === 'denied' ? h('div', { class: 'tool-note' }, 'You declined this action.') : h('div', { class: 'tool-note' }, s.status === 'done' ? 'No output.' : 'Working…'),
     h('div', { class: 'tool-foot' },
-      content ? copyButton(() => content) : null,
+      content || s.status === 'prep' ? copyButton(() => (row ? rowText.get(row) ?? content : content)) : null,
       s.path && /\.html?$/i.test(s.path) && on.preview ? h('button', { class: 'copy-btn', type: 'button', onclick: () => on.preview!(s.path!) }, icon('globe', 14), h('span', null, 'Preview')) : null,
       s.path ? h('button', { class: 'copy-btn', type: 'button', onclick: () => on.showItem(s.path!) }, icon('folder', 14), h('span', null, 'Show in folder')) : null,
       s.kind === 'web' ? h('button', { class: 'copy-btn', type: 'button', onclick: () => on.showBrowser() }, icon('globe', 14), h('span', null, 'Show browser')) : null,
     ),
   );
   const open = openRows.has(s) || s.status === 'ask' || s.status === 'question' || (s.status === 'error' && !!s.detail);
-  const row = h('div', { class: `tool-row k-${s.kind ?? 'other'} s-${s.status ?? 'pending'} ${open ? 'open' : ''}` }, head, body);
+  const el = h('div', { class: `tool-row k-${s.kind ?? 'other'} s-${s.status ?? 'pending'} ${open ? 'open' : ''}` }, head, videoCard(s, on), body);
+  row = el;
+  rowStep.set(el, s);
+  rowShape.set(el, shapeOf(s));
+  rowText.set(el, content);
   head.addEventListener('click', () => {
-    const now = row.classList.toggle('open');
+    const now = el.classList.toggle('open');
     if (now) openRows.add(s);
     else openRows.delete(s);
+    const pre = body.querySelector<HTMLElement>('.tool-pre.live');
+    if (now && pre) pre.scrollTop = pre.scrollHeight;
   });
   if (open && s.status === 'prep') {
     requestAnimationFrame(() => {
@@ -105,6 +188,10 @@ export function toolRow(s: Step, on: ToolHandlers): HTMLElement {
       if (pre) pre.scrollTop = pre.scrollHeight;
     });
   }
+  return finishRow(el, s, on);
+}
+
+function finishRow(row: HTMLElement, s: Step, on: ToolHandlers): HTMLElement {
   if (s.status === 'ask') {
     const act = s.args?.action;
     const what = s.kind === 'exec' ? 'run this command' : s.kind === 'edit' ? (s.name === 'write' || s.name === 'write_file' ? 'write this file' : 'make this edit') : s.kind === 'web' ? (act === 'type' ? 'type this into the page' : act === 'click' ? 'click this on the page' : 'press this key on the page') : 'do this';
@@ -140,11 +227,13 @@ const hostOf = (u?: string): string => {
     return u;
   }
 };
-const fileOf = (p?: string): string => (p ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
+export const fileOf = (p?: string): string => (p ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
 const actionOf = (s: Step): string => s.args?.action ?? (s.name === 'web_search' ? 'search' : s.name === 'web_fetch' ? 'open' : '');
 
 export function groupTitle(ss: Step[]): string {
   const parts: string[] = [];
+  const vids = ss.filter((s) => s.kind === 'video' && s.status === 'done' && s.args?.action !== 'play');
+  if (vids.length) parts.push(`made ${fileOf(vids[vids.length - 1].path) || 'a video'}`);
   const web = ss.filter((s) => s.kind === 'web');
   if (web.length) {
     const searches = web.filter((s) => actionOf(s) === 'search').map((s) => s.args?.query ?? s.args?.text ?? '');
@@ -166,33 +255,105 @@ export function groupTitle(ss: Step[]): string {
   }
   const exec = ss.filter((s) => s.kind === 'exec');
   if (exec.length) parts.push(exec.length === 1 ? 'ran a command' : `ran ${exec.length} commands`);
+  const pc = ss.filter((s) => s.kind === 'pc' && s.status === 'done');
+  if (pc.length) {
+    const opened = [...new Set(pc.filter((s) => s.args?.action === 'open').map((s) => s.args?.app ?? s.args?.text ?? '').filter(Boolean))];
+    if (opened.length) parts.push(`opened ${opened.slice(0, 2).join(' and ')}`);
+    parts.push(`took ${pc.length} action${pc.length === 1 ? '' : 's'} on your PC`);
+  }
   const ask = ss.filter((s) => s.kind === 'ask');
   if (ask.length) parts.push('asked you a question');
   const t = parts.slice(0, 3).join(', ');
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-export function toolGroup(ss: Step[], on: ToolHandlers, openSet: Set<string>): HTMLElement {
-  const key = ss[0].call ?? String(ss[0].turn);
+interface GroupLook {
+  title: string;
+  state: string;
+  delta: string;
+  main: string;
+  needs: boolean;
+  vid: string;
+}
+
+function groupLook(ss: Step[]): GroupLook {
   const busy = ss.some((s) => s.status === 'prep' || s.status === 'running' || s.status === 'pending');
   const needs = ss.some((s) => s.status === 'ask' || s.status === 'question');
   const bad = ss.some((s) => s.status === 'error' || s.status === 'denied');
   const last = ss[ss.length - 1];
   const kinds = ss.map((s) => s.kind ?? 'other');
-  const main = ['edit', 'exec', 'web', 'read', 'ask'].find((k) => kinds.includes(k)) ?? 'other';
+  const main = ['video', 'pc', 'edit', 'exec', 'web', 'read', 'ask'].find((k) => kinds.includes(k)) ?? 'other';
   const added = ss.reduce((n, s) => n + (s.kind === 'edit' ? s.added ?? 0 : 0), 0);
   const removed = ss.reduce((n, s) => n + (s.kind === 'edit' ? s.removed ?? 0 : 0), 0);
-  const title = busy ? `${summary(last).replace(/…$/, '')}…` : groupTitle(ss);
+  const lastVid = [...ss].reverse().find((s) => s.kind === 'video' && s.status === 'done');
+  return {
+    title: busy ? `${titleOf(last).replace(/…(\s\d+ tokens)?$/, '')}…` : groupTitle(ss),
+    state: busy ? 'running' : needs ? 'ask' : bad ? 'error' : 'done',
+    delta: added + removed > 0 ? `${added}|${removed}` : '',
+    main,
+    needs,
+    vid: lastVid?.path ?? '',
+  };
+}
+
+const groupLooks = new WeakMap<HTMLElement, GroupLook>();
+
+function stateEl(state: string): HTMLElement {
+  return h('span', { class: `tool-state ${state}` }, state === 'running' ? h('span', { class: 'spinner-sm' }) : state === 'ask' ? icon('info', 14) : state === 'error' ? icon('alert', 14) : icon('check', 14));
+}
+
+function deltaEl(delta: string): HTMLElement | null {
+  if (!delta) return null;
+  const [a, r] = delta.split('|');
+  return h('span', { class: 'tool-delta' }, h('span', { class: 'plus' }, `+${a}`), h('span', { class: 'minus' }, `−${r}`));
+}
+
+export function patchToolGroup(box: HTMLElement, ss: Step[], on: ToolHandlers): boolean {
+  const prev = groupLooks.get(box);
+  if (!prev) return false;
+  const look = groupLook(ss);
+  if (look.main !== prev.main || look.vid !== prev.vid || look.needs !== prev.needs) return false;
+  const head = box.querySelector<HTMLElement>(':scope > .tg-head');
+  const body = box.querySelector<HTMLElement>(':scope > .tg-body');
+  if (!head || !body) return false;
+  const title = head.querySelector('.tool-title');
+  if (title && title.textContent !== look.title) title.textContent = look.title;
+  if (look.delta !== prev.delta) {
+    head.querySelector('.tool-delta')?.remove();
+    const d = deltaEl(look.delta);
+    if (d) head.querySelector('.tg-count')?.before(d);
+  }
+  const count = head.querySelector('.tg-count');
+  if (count) count.textContent = `${ss.length} steps`;
+  if (look.state !== prev.state) head.querySelector('.tool-state')?.replaceWith(stateEl(look.state));
+  const rows = Array.from(body.children) as HTMLElement[];
+  ss.forEach((s, i) => {
+    const cur = rows[i];
+    if (cur && patchToolRow(cur, s)) return;
+    const fresh = toolRow(s, on);
+    if (cur) cur.replaceWith(fresh);
+    else body.append(fresh);
+  });
+  for (const extra of rows.slice(ss.length)) extra.remove();
+  groupLooks.set(box, look);
+  return true;
+}
+
+export function toolGroup(ss: Step[], on: ToolHandlers, openSet: Set<string>): HTMLElement {
+  const key = ss[0].call ?? String(ss[0].turn);
+  const look = groupLook(ss);
   const head = h('button', { class: 'tool-head tg-head', type: 'button' },
-    h('span', { class: 'tool-icon' }, icon(KIND_ICON[main] ?? 'agent', 15)),
-    h('span', { class: 'tool-title' }, title),
-    added + removed > 0 ? h('span', { class: 'tool-delta' }, h('span', { class: 'plus' }, `+${added}`), h('span', { class: 'minus' }, `−${removed}`)) : null,
+    h('span', { class: 'tool-icon' }, kindIcon(look.main)),
+    h('span', { class: 'tool-title' }, look.title),
+    deltaEl(look.delta),
     h('span', { class: 'tg-count' }, `${ss.length} steps`),
-    h('span', { class: `tool-state ${busy ? 'running' : needs ? 'ask' : bad ? 'error' : 'done'}` }, busy ? h('span', { class: 'spinner-sm' }) : needs ? icon('info', 14) : bad ? icon('alert', 14) : icon('check', 14)),
+    stateEl(look.state),
     h('span', { class: 'think-chev' }, icon('chevron', 13)),
   );
-  const open = needs || openSet.has(key);
-  const box = h('div', { class: `tool-group ${open ? 'open' : ''}` }, head, h('div', { class: 'tg-body' }, ...ss.map((s) => toolRow(s, on))));
+  const open = look.needs || openSet.has(key);
+  const lastVid = [...ss].reverse().find((s) => s.kind === 'video' && s.status === 'done');
+  const box = h('div', { class: `tool-group ${open ? 'open' : ''}` }, head, !open && lastVid ? videoCard(lastVid, on) : null, h('div', { class: 'tg-body' }, ...ss.map((s) => toolRow(s, on))));
+  groupLooks.set(box, look);
   head.addEventListener('click', () => {
     const now = !box.classList.contains('open');
     box.classList.toggle('open', now);

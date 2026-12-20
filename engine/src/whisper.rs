@@ -187,32 +187,6 @@ unsafe fn dot_avx(a: &[f32], b: &[f32]) -> f32 {
     r
 }
 
-#[target_feature(enable = "avx2,fma")]
-unsafe fn dot4_avx(w: &[f32], x: &[f32], k: usize) -> [f32; 4] {
-    use std::arch::x86_64::*;
-    let p = x.as_ptr();
-    let mut acc = [_mm256_setzero_ps(); 4];
-    let mut i = 0;
-    while i + 8 <= k {
-        let wv = _mm256_loadu_ps(w.as_ptr().add(i));
-        acc[0] = _mm256_fmadd_ps(wv, _mm256_loadu_ps(p.add(i)), acc[0]);
-        acc[1] = _mm256_fmadd_ps(wv, _mm256_loadu_ps(p.add(k + i)), acc[1]);
-        acc[2] = _mm256_fmadd_ps(wv, _mm256_loadu_ps(p.add(2 * k + i)), acc[2]);
-        acc[3] = _mm256_fmadd_ps(wv, _mm256_loadu_ps(p.add(3 * k + i)), acc[3]);
-        i += 8;
-    }
-    let mut out = [0f32; 4];
-    for j in 0..4 {
-        let mut t = [0f32; 8];
-        _mm256_storeu_ps(t.as_mut_ptr(), acc[j]);
-        out[j] = t.iter().sum::<f32>();
-        for ii in i..k {
-            out[j] += w[ii] * x[j * k + ii];
-        }
-    }
-    out
-}
-
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     if fast() {
         unsafe { dot_avx(a, b) }
@@ -221,63 +195,174 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     }
 }
 
-fn linear(x: &[f32], t: usize, l: &Lin, threads: usize) -> Vec<f32> {
-    let (n, k) = (l.n, l.k);
-    let mut out = vec![0f32; t * n];
-    if t == 0 || n == 0 {
-        return out;
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot4x2_avx(w0: &[f32], w1: &[f32], x: &[f32], k: usize) -> [[f32; 4]; 2] {
+    use std::arch::x86_64::*;
+    let (p, a, b) = (x.as_ptr(), w0.as_ptr(), w1.as_ptr());
+    let mut acc = [_mm256_setzero_ps(); 8];
+    let mut i = 0;
+    while i + 8 <= k {
+        let (wa, wb) = (_mm256_loadu_ps(a.add(i)), _mm256_loadu_ps(b.add(i)));
+        let x0 = _mm256_loadu_ps(p.add(i));
+        let x1 = _mm256_loadu_ps(p.add(k + i));
+        let x2 = _mm256_loadu_ps(p.add(2 * k + i));
+        let x3 = _mm256_loadu_ps(p.add(3 * k + i));
+        acc[0] = _mm256_fmadd_ps(wa, x0, acc[0]);
+        acc[1] = _mm256_fmadd_ps(wa, x1, acc[1]);
+        acc[2] = _mm256_fmadd_ps(wa, x2, acc[2]);
+        acc[3] = _mm256_fmadd_ps(wa, x3, acc[3]);
+        acc[4] = _mm256_fmadd_ps(wb, x0, acc[4]);
+        acc[5] = _mm256_fmadd_ps(wb, x1, acc[5]);
+        acc[6] = _mm256_fmadd_ps(wb, x2, acc[6]);
+        acc[7] = _mm256_fmadd_ps(wb, x3, acc[7]);
+        i += 8;
     }
-    let nt = threads.clamp(1, 32).min(n.div_ceil(32)).max(1);
-    let chunk = n.div_ceil(nt);
-    let parts: Vec<(usize, Vec<f32>)> = std::thread::scope(|sc| {
-        let hs: Vec<_> = (0..nt)
-            .map(|ti| {
-                let r0 = (ti * chunk).min(n);
-                let r1 = ((ti + 1) * chunk).min(n);
-                sc.spawn(move || {
-                    let mut buf = vec![0f32; (r1 - r0) * t];
-                    let mut wrow = vec![0f32; k];
-                    let mut tb = 0;
-                    while tb < t {
-                        let te = (tb + 64).min(t);
-                        for o in r0..r1 {
-                            cvt(&l.w[o * k..(o + 1) * k], &mut wrow);
-                            let bias = l.b.as_ref().map(|b| b[o]).unwrap_or(0.0);
-                            let row = &mut buf[(o - r0) * t..(o - r0 + 1) * t];
-                            let mut tt = tb;
-                            if fast() {
-                                while tt + 4 <= te {
-                                    let d = unsafe { dot4_avx(&wrow, &x[tt * k..(tt + 4) * k], k) };
-                                    for j in 0..4 {
-                                        row[tt + j] = d[j] + bias;
-                                    }
-                                    tt += 4;
-                                }
-                            }
-                            while tt < te {
-                                row[tt] = dot(&wrow, &x[tt * k..(tt + 1) * k]) + bias;
-                                tt += 1;
-                            }
-                        }
-                        tb = te;
-                    }
-                    (r0, buf)
-                })
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap_or((0, Vec::new()))).collect()
-    });
-    for (r0, buf) in parts {
-        let rows = if t > 0 { buf.len() / t } else { 0 };
-        for o in 0..rows {
-            for tt in 0..t {
-                out[tt * n + r0 + o] = buf[o * t + tt];
+    let mut out = [[0f32; 4]; 2];
+    for (g, w) in [w0, w1].into_iter().enumerate() {
+        for j in 0..4 {
+            let mut t = [0f32; 8];
+            _mm256_storeu_ps(t.as_mut_ptr(), acc[g * 4 + j]);
+            out[g][j] = t.iter().sum::<f32>();
+            for ii in i..k {
+                out[g][j] += w[ii] * x[j * k + ii];
             }
         }
     }
     out
 }
 
+#[target_feature(enable = "avx2,fma,f16c")]
+unsafe fn dot_half_avx(w: &[u16], x: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+    let k = w.len().min(x.len());
+    let (p, q) = (w.as_ptr(), x.as_ptr());
+    let mut acc = [_mm256_setzero_ps(); 4];
+    let mut i = 0;
+    while i + 32 <= k {
+        for (j, a) in acc.iter_mut().enumerate() {
+            let v = _mm256_cvtph_ps(_mm_loadu_si128(p.add(i + 8 * j) as *const __m128i));
+            *a = _mm256_fmadd_ps(v, _mm256_loadu_ps(q.add(i + 8 * j)), *a);
+        }
+        i += 32;
+    }
+    let s = _mm256_add_ps(_mm256_add_ps(acc[0], acc[1]), _mm256_add_ps(acc[2], acc[3]));
+    let mut t = [0f32; 8];
+    _mm256_storeu_ps(t.as_mut_ptr(), s);
+    let mut r = t.iter().sum::<f32>();
+    while i < k {
+        r += f16_to_f32(w[i]) * x[i];
+        i += 1;
+    }
+    r
+}
+
+#[target_feature(enable = "avx2,fma")]
+unsafe fn add_scaled_avx(o: &mut [f32], v: &[f32], w: f32) {
+    use std::arch::x86_64::*;
+    let k = o.len().min(v.len());
+    let s = _mm256_set1_ps(w);
+    let mut i = 0;
+    while i + 8 <= k {
+        let at = o.as_mut_ptr().add(i);
+        _mm256_storeu_ps(at, _mm256_fmadd_ps(s, _mm256_loadu_ps(v.as_ptr().add(i)), _mm256_loadu_ps(at)));
+        i += 8;
+    }
+    while i < k {
+        o[i] += w * v[i];
+        i += 1;
+    }
+}
+
+fn add_scaled(o: &mut [f32], v: &[f32], w: f32) {
+    if fast() {
+        unsafe { add_scaled_avx(o, v, w) }
+    } else {
+        for (a, b) in o.iter_mut().zip(v) {
+            *a += w * b;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Shared(*mut f32);
+unsafe impl Send for Shared {}
+unsafe impl Sync for Shared {}
+
+impl Shared {
+    unsafe fn put(self, at: usize, v: f32) {
+        *self.0.add(at) = v;
+    }
+    unsafe fn part<'a>(self, at: usize, n: usize) -> &'a mut [f32] {
+        std::slice::from_raw_parts_mut(self.0.add(at), n)
+    }
+}
+
+fn spread(tasks: usize, work: usize, f: impl Fn(usize) + Sync) {
+    if tasks < 2 || work < 400_000 {
+        (0..tasks).for_each(f);
+    } else {
+        crate::pool::get().run(tasks, f);
+    }
+}
+
+fn linear(x: &[f32], t: usize, l: &Lin, _threads: usize) -> Vec<f32> {
+    let (n, k) = (l.n, l.k);
+    let mut out = vec![0f32; t * n];
+    if t == 0 || n == 0 {
+        return out;
+    }
+    let to = Shared(out.as_mut_ptr());
+    let step = n.div_ceil(if t < 4 { 8 } else { 24 }).next_multiple_of(2);
+    let bias = |o: usize| l.b.as_ref().map(|b| b[o]).unwrap_or(0.0);
+    spread(n.div_ceil(step), t * n * k, |part| {
+        let (r0, r1) = (part * step, ((part + 1) * step).min(n));
+        if t < 4 && fast() {
+            for o in r0..r1 {
+                for tt in 0..t {
+                    unsafe { to.put(tt * n + o, dot_half_avx(&l.w[o * k..(o + 1) * k], &x[tt * k..(tt + 1) * k]) + bias(o)) };
+                }
+            }
+            return;
+        }
+        let (mut wa, mut wb) = (vec![0f32; k], vec![0f32; k]);
+        let mut tb = 0;
+        while tb < t {
+            let te = (tb + 64).min(t);
+            let mut o = r0;
+            while o < r1 {
+                let pair = o + 1 < r1;
+                cvt(&l.w[o * k..(o + 1) * k], &mut wa);
+                if pair {
+                    cvt(&l.w[(o + 1) * k..(o + 2) * k], &mut wb);
+                }
+                let mut tt = tb;
+                if fast() && pair {
+                    while tt + 4 <= te {
+                        let d = unsafe { dot4x2_avx(&wa, &wb, &x[tt * k..(tt + 4) * k], k) };
+                        for j in 0..4 {
+                            unsafe {
+                                to.put((tt + j) * n + o, d[0][j] + bias(o));
+                                to.put((tt + j) * n + o + 1, d[1][j] + bias(o + 1));
+                            }
+                        }
+                        tt += 4;
+                    }
+                }
+                while tt < te {
+                    let row = &x[tt * k..(tt + 1) * k];
+                    unsafe { to.put(tt * n + o, dot(&wa, row) + bias(o)) };
+                    if pair {
+                        unsafe { to.put(tt * n + o + 1, dot(&wb, row) + bias(o + 1)) };
+                    }
+                    tt += 1;
+                }
+                o += if pair { 2 } else { 1 };
+            }
+            tb = te;
+        }
+    });
+    out
+}
 fn layer_norm(x: &mut [f32], d: usize, ln: &Ln) {
     for row in x.chunks_mut(d) {
         let mean = row.iter().sum::<f32>() / d as f32;
@@ -297,64 +382,81 @@ fn erf(x: f32) -> f32 {
     s * y as f32
 }
 
+const GELU_N: usize = 4096;
+const GELU_R: f32 = 6.0;
+
 fn gelu(x: &mut [f32]) {
-    for v in x.iter_mut() {
-        *v = 0.5 * *v * (1.0 + erf(*v * std::f32::consts::FRAC_1_SQRT_2));
-    }
+    static T: OnceLock<Vec<f32>> = OnceLock::new();
+    let t = T.get_or_init(|| {
+        (0..GELU_N + 2)
+            .map(|i| {
+                let v = i as f32 / GELU_N as f32 * 2.0 * GELU_R - GELU_R;
+                0.5 * v * (1.0 + erf(v * std::f32::consts::FRAC_1_SQRT_2))
+            })
+            .collect()
+    });
+    let scale = GELU_N as f32 / (2.0 * GELU_R);
+    let work = x.len() * 8;
+    let step = 32_768;
+    let (n, to) = (x.len(), Shared(x.as_mut_ptr()));
+    spread(n.div_ceil(step), work, |p| {
+        for v in unsafe { to.part(p * step, step.min(n - p * step)) } {
+            if *v >= GELU_R {
+                continue;
+            }
+            if *v <= -GELU_R || v.is_nan() {
+                *v = 0.0;
+                continue;
+            }
+            let f = (*v + GELU_R) * scale;
+            let i = f as usize;
+            *v = t[i] + (t[i + 1] - t[i]) * (f - i as f32);
+        }
+    });
 }
 
-fn attention(q: &[f32], tq: usize, k: &[f32], v: &[f32], tk: usize, d: usize, heads: usize, causal_from: Option<usize>, threads: usize) -> Vec<f32> {
+fn attention(q: &[f32], tq: usize, k: &[f32], v: &[f32], tk: usize, d: usize, heads: usize, causal_from: Option<usize>, _threads: usize) -> Vec<f32> {
     let dh = d / heads;
     let scale = 1.0 / (dh as f32).sqrt();
-    let per: Vec<Vec<f32>> = std::thread::scope(|sc| {
-        let hs: Vec<_> = (0..heads)
-            .map(|hh| {
-                sc.spawn(move || {
-                    let mut out = vec![0f32; tq * dh];
-                    let mut kh = vec![0f32; tk * dh];
-                    for j in 0..tk {
-                        kh[j * dh..(j + 1) * dh].copy_from_slice(&k[j * d + hh * dh..j * d + (hh + 1) * dh]);
-                    }
-                    let mut sc_ = vec![0f32; tk];
-                    for i in 0..tq {
-                        let qi = &q[i * d + hh * dh..i * d + (hh + 1) * dh];
-                        let lim = causal_from.map(|c| (c + i + 1).min(tk)).unwrap_or(tk);
-                        let mut mx = f32::NEG_INFINITY;
-                        for j in 0..lim {
-                            let s = dot(qi, &kh[j * dh..(j + 1) * dh]) * scale;
-                            sc_[j] = s;
-                            mx = mx.max(s);
-                        }
-                        let mut z = 0.0;
-                        for s in sc_[..lim].iter_mut() {
-                            *s = (*s - mx).exp();
-                            z += *s;
-                        }
-                        let o = &mut out[i * dh..(i + 1) * dh];
-                        for j in 0..lim {
-                            let w = sc_[j] / z;
-                            let vj = &v[j * d + hh * dh..j * d + (hh + 1) * dh];
-                            for (a, b) in o.iter_mut().zip(vj) {
-                                *a += w * b;
-                            }
-                        }
-                    }
-                    out
-                })
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-    });
-    let _ = threads;
     let mut out = vec![0f32; tq * d];
-    for (hh, o) in per.iter().enumerate() {
-        for i in 0..tq {
-            out[i * d + hh * dh..i * d + (hh + 1) * dh].copy_from_slice(&o[i * dh..(i + 1) * dh]);
+    let to = Shared(out.as_mut_ptr());
+    let many = tq > 4;
+    spread(heads, tq * tk * d * 2, |hh| {
+        let at = |j: usize| j * d + hh * dh;
+        let mut kh = Vec::new();
+        let mut vh = Vec::new();
+        if many {
+            for j in 0..tk {
+                kh.extend_from_slice(&k[at(j)..at(j) + dh]);
+                vh.extend_from_slice(&v[at(j)..at(j) + dh]);
+            }
         }
-    }
+        let key = |j: usize| if many { &kh[j * dh..(j + 1) * dh] } else { &k[at(j)..at(j) + dh] };
+        let val = |j: usize| if many { &vh[j * dh..(j + 1) * dh] } else { &v[at(j)..at(j) + dh] };
+        let mut s = vec![0f32; tk];
+        for i in 0..tq {
+            let qi = &q[at(i)..at(i) + dh];
+            let lim = causal_from.map(|c| (c + i + 1).min(tk)).unwrap_or(tk);
+            let mut mx = f32::NEG_INFINITY;
+            for j in 0..lim {
+                s[j] = dot(qi, key(j)) * scale;
+                mx = mx.max(s[j]);
+            }
+            let mut z = 0.0;
+            for w in s[..lim].iter_mut() {
+                *w = if *w - mx < -20.0 { 0.0 } else { (*w - mx).exp() };
+                z += *w;
+            }
+            let o = unsafe { to.part(at(i), dh) };
+            for j in 0..lim {
+                if s[j] > 0.0 {
+                    add_scaled(o, val(j), s[j] / z);
+                }
+            }
+        }
+    });
     out
 }
-
 enum Raw {
     F32(Vec<f32>),
     F16(Vec<u16>),
@@ -812,7 +914,7 @@ impl Whisper {
                 bytes.extend_from_slice(b);
             }
         }
-        (String::from_utf8_lossy(&bytes).trim().to_string(), li)
+        (once(String::from_utf8_lossy(&bytes).trim()), li)
     }
 
     pub fn transcribe(&self, pcm: &[f32], lang: Option<&str>, threads: usize) -> (String, String) {
@@ -834,6 +936,15 @@ impl Whisper {
         }
         (texts.join(" "), used.map(|i| LANGS[i].to_string()).unwrap_or_default())
     }
+}
+
+fn once(t: &str) -> String {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    let half = words.len() / 2;
+    if half >= 3 && words.len() % 2 == 0 && words[..half] == words[half..] {
+        return words[..half].join(" ");
+    }
+    t.to_string()
 }
 
 #[derive(Default)]
@@ -913,5 +1024,6 @@ pub fn run(variant: &str, pcm16: &[u8], lang: Option<&str>, threads: usize) -> R
     let pcm: Vec<f32> = pcm16.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
     let t0 = Instant::now();
     let (text, l) = w.transcribe(&pcm, lang.filter(|l| *l != "auto"), threads);
+    crate::ipc::log("info", format!("voice: {:.1}s of speech read in {:.2}s with {variant}", pcm.len() as f64 / RATE as f64, t0.elapsed().as_secs_f64()));
     Ok((text, l, t0.elapsed().as_secs_f64() * 1000.0))
 }

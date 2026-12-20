@@ -1,6 +1,7 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, powerSaveBlocker, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, powerSaveBlocker, protocol, session, shell, systemPreferences } from 'electron';
 import { readAttachment } from './attach.js';
 import { UpdateInfo, checkUpdate, installUpdate } from './update.js';
+import * as crypto from 'node:crypto';
 import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -9,11 +10,20 @@ import { DocResult, readDoc, writeDoc } from './docs';
 import { Downloads, VariantSpec } from './downloads';
 import { GgufProbe, headerFile, hubSearch, probeGguf, quantVariants, repoListing } from './hub';
 import { EngineProcess } from './engine';
+import { PcOverlay } from './pcOverlay';
 import { Vault, runPendingWipe, scheduleWipe, validPin } from './vault';
+import { VideoMaker, VideoToolResult } from './video';
 
 runPendingWipe();
 
 const UI_ROOT = path.resolve(__dirname, '..', '..', 'ui');
+const BAR_HEIGHT = 39;
+const isColor = (c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+const themeColors = (): { bar: string; symbols: string; back: string } => {
+  const css = fsSync.readFileSync(path.join(UI_ROOT, 'styles.css'), 'utf8');
+  const pick = (name: string) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, 'i').exec(css)?.[1] ?? '#000000';
+  return { bar: pick('sidebar'), symbols: pick('text-2'), back: pick('bg') };
+};
 const ORIGIN = 'lmx://app';
 if (process.env.LMX_PROFILE) app.setPath('userData', path.resolve(process.env.LMX_PROFILE));
 
@@ -22,6 +32,7 @@ const CSP = [
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
   "font-src 'self'",
   "connect-src 'none'",
   "base-uri 'none'",
@@ -39,15 +50,29 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
-const ALLOWED = new Set(['hello', 'probe', 'bench', 'recommend', 'generate', 'cancel', 'load', 'unload', 'memory', 'config', 'tool_decision', 'tool_answer', 'task_stop', 'task_output', 'prime', 'transcribe']);
+const ALLOWED = new Set(['hello', 'probe', 'bench', 'recommend', 'generate', 'cancel', 'load', 'unload', 'memory', 'config', 'tool_decision', 'tool_answer', 'task_stop', 'task_output', 'prime', 'transcribe', 'image', 'image_stop', 'image_status', 'image_load']);
 
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'lmx', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+  { scheme: 'lmx', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true } },
+  { scheme: 'lmxv', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 
 let win: BrowserWindow | null = null;
 let engine: EngineProcess | null = null;
 let engineStatus: { running: boolean; error: string | null } = { running: false, error: null };
+const engineWait = new Map<string, { types: string[]; done: (m: Record<string, unknown>) => void }>();
+function engineRequest(msg: Record<string, unknown>, types: string[], ms: number): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const id = String(msg.id);
+    if (!engine || !engine.send(msg)) return reject(new Error('The engine is not running.'));
+    const timer = setTimeout(() => {
+      engineWait.delete(id);
+      reject(new Error('timed out'));
+    }, ms);
+    engineWait.set(id, { types, done: (m) => { clearTimeout(timer); resolve(m); } });
+  });
+}
+const pcOverlay = new PcOverlay(ORIGIN, (m) => engine?.send(m) ?? false, engineRequest, (m) => toUI(m));
 
 interface Settings {
   modelsDir?: string;
@@ -78,7 +103,7 @@ function saveSettings(s: Settings): void {
 }
 
 function defaultModelsDir(): string {
-  if (!app.isPackaged) return path.resolve(__dirname, '..', '..', '..', 'models');
+  if (!app.isPackaged) return process.env.LMX_MODELS ? path.resolve(process.env.LMX_MODELS) : path.resolve(__dirname, '..', '..', '..', 'models');
   if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA ?? app.getPath('userData'), 'LocalMaxxer', 'models');
   if (process.platform === 'darwin') return path.join(app.getPath('home'), 'Library', 'Application Support', 'LocalMaxxer', 'models');
   return path.join(process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local', 'share'), 'LocalMaxxer', 'models');
@@ -120,6 +145,85 @@ async function repoInfo(repo: string, model: string) {
 }
 const agentBrowser = new AgentBrowser((s) => toUI({ type: 'browser_state', ...s }));
 const vault = new Vault(() => app.getPath('userData'));
+const videoMaker = new VideoMaker(UI_ROOT, () => path.join(app.getPath('userData'), 'video-thumbs'), path.join(__dirname, 'videoPreload.js'));
+videoMaker.speaker = (voice, lines, files) => speak(voice, lines, files);
+
+const saveDirs = new Map<string, string>();
+
+function saveRoots(kind: 'Videos' | 'Images'): string[] {
+  return ['home', 'documents', 'userData'].flatMap((n) => {
+    try {
+      return [path.join(app.getPath(n as 'home'), n === 'userData' ? 'saved' : 'LocalMaxxer', kind)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function saveDir(kind: 'Videos' | 'Images'): string {
+  const known = saveDirs.get(kind);
+  if (known && fsSync.existsSync(known)) return known;
+  const roots = saveRoots(kind);
+  for (const dir of roots) {
+    const probe = path.join(dir, `.write-${process.pid}`);
+    try {
+      fsSync.mkdirSync(dir, { recursive: true });
+      fsSync.writeFileSync(probe, 'ok');
+      fsSync.rmSync(probe, { force: true });
+      saveDirs.set(kind, dir);
+      return dir;
+    } catch {
+    }
+  }
+  return roots[0];
+}
+
+const videosDir = (): string => saveDir('Videos');
+const imagesDir = (): string => saveDir('Images');
+const latentOf = (p: string): string => path.join(app.getPath('userData'), 'image-latents', `${path.basename(p, path.extname(p))}.lat`);
+
+async function finishImage(m: { path: string; bytes?: number; thumb?: string }): Promise<void> {
+  try {
+    const img = nativeImage.createFromPath(m.path);
+    if (img.isEmpty()) return;
+    const png = img.toPNG();
+    await fs.writeFile(m.path, png);
+    m.bytes = png.length;
+    const dir = path.join(app.getPath('userData'), 'image-thumbs');
+    await fs.mkdir(dir, { recursive: true });
+    const { width, height } = img.getSize();
+    const thumb = path.join(dir, `${path.basename(m.path, path.extname(m.path))}.jpg`);
+    await fs.writeFile(thumb, (width >= height ? img.resize({ width: 320, quality: 'good' }) : img.resize({ height: 320, quality: 'good' })).toJPEG(82));
+    m.thumb = thumb;
+  } catch {
+  }
+}
+
+const videoProjectsDir = (): string => path.join(app.getPath('userData'), 'video-projects');
+
+async function runVideoTool(m: { id: string; call: string; args?: Record<string, string>; workspace?: string }): Promise<void> {
+  const a = m.args ?? {};
+  const action = String(a.action ?? 'render').trim().toLowerCase();
+  const ws = m.workspace && fsSync.existsSync(m.workspace) ? m.workspace : videosDir();
+  const inProjects = path.resolve(ws).toLowerCase().startsWith(path.resolve(videoProjectsDir()).toLowerCase() + path.sep);
+  let r: VideoToolResult;
+  try {
+    if (action === 'play' || action === 'open' || action === 'show') {
+      const arg = String(a.path ?? '').trim().replace(/^["']|["']$/g, '');
+      let p = path.resolve(ws, arg);
+      if (!fsSync.existsSync(p)) p = path.resolve(videosDir(), path.basename(arg));
+      const url = videoMaker.mediaUrl(ORIGIN, p);
+      r = url ? { ok: true, text: `Opened ${path.basename(p)} in the player.`, title: `Opened ${path.basename(p)}`, path: p } : { ok: false, text: `${path.basename(p) || 'That'} is not a video file that exists. Render the script first.`, title: 'Video not found' };
+      if (url) toUI({ type: 'video_open', id: m.id, path: p, url });
+    } else {
+      r = await videoMaker.render(String(a.path ?? a.script ?? ''), ws, (pct) => toUI({ type: 'video_progress', id: m.id, call: m.call, pct }), inProjects ? videosDir() : undefined, { size: FORMAT_SIZES[videoPrefs.fmt], format: videoPrefs.fmt, voice: videoPrefs.voice, sound: videoPrefs.sound !== 'off', length: videoPrefs.len === 'auto' ? undefined : Number(videoPrefs.len) });
+      if (r.ok && r.video) toUI({ type: 'video_done', id: m.id, call: m.call, video: r.video, url: videoMaker.mediaUrl(ORIGIN, r.video.path), thumbUrl: r.video.thumb ? videoMaker.mediaUrl(ORIGIN, r.video.thumb) : null });
+    }
+  } catch (e) {
+    r = { ok: false, text: `Rendering failed: ${e instanceof Error ? e.message : String(e)}`, title: 'Video not rendered' };
+  }
+  engine?.send({ type: 'tool_output', id: m.id, call: m.call, ok: r.ok, text: r.text, title: r.title, model: r.model, path: r.path, added: 0, removed: 0 });
+}
 let wiping = false;
 
 async function panic(): Promise<string[]> {
@@ -211,6 +315,7 @@ async function serveUI(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.host !== 'app') return new Response('not found', { status: 404 });
   let rel = decodeURIComponent(url.pathname);
+  if (rel.startsWith('/__media/')) return videoMaker.serveMedia(rel, request);
   if (rel === '/' || rel === '') rel = '/index.html';
   const file = path.resolve(UI_ROOT, '.' + rel);
   if (!file.startsWith(UI_ROOT + path.sep)) return new Response('forbidden', { status: 403 });
@@ -232,6 +337,7 @@ async function serveUI(request: Request): Promise<Response> {
 
 function createWindow(): void {
   const mac = process.platform === 'darwin';
+  const first = themeColors();
   const iconFile = ['icon.ico', 'icon.png'].map((n) => path.resolve(__dirname, '..', '..', 'assets', n)).find((p) => fsSync.existsSync(p) && (process.platform === 'win32' || p.endsWith('.png')));
   win = new BrowserWindow({
     width: 1320,
@@ -241,9 +347,9 @@ function createWindow(): void {
     show: false,
     title: 'LocalMaxxer',
     ...(iconFile ? { icon: iconFile } : {}),
-    backgroundColor: '#141413',
+    backgroundColor: first.back,
     titleBarStyle: mac ? 'hiddenInset' : 'hidden',
-    ...(mac ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: '#181817', symbolColor: '#B9B7B1', height: 39 } }),
+    ...(mac ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: first.bar, symbolColor: first.symbols, height: BAR_HEIGHT } }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: [...(process.env.LMX_DEMO === '1' ? ['--lmx-demo'] : []), ...(process.env.LMX_ONBOARD === '1' ? ['--lmx-onboard'] : [])],
@@ -256,18 +362,99 @@ function createWindow(): void {
     },
   });
   win.once('ready-to-show', () => win?.show());
+  const uiLog = path.join(app.getPath('userData'), 'ui.log');
+  try {
+    fsSync.writeFileSync(uiLog, '');
+  } catch {
+  }
+  const note = (line: string) => {
+    try {
+      fsSync.appendFileSync(uiLog, `[${new Date().toISOString()}] ${line}\n`);
+    } catch {
+    }
+  };
+  win.webContents.on('console-message', (e) => {
+    if (e.level === 'warning' || e.level === 'error') note(`${e.level}: ${e.message} (${e.sourceId}:${e.lineNumber})`);
+  });
+  win.webContents.on('render-process-gone', (_e, d) => note(`renderer gone: ${d.reason}`));
+  win.webContents.on('unresponsive', () => note('renderer unresponsive'));
   agentBrowser.setHost(win);
+  pcOverlay.setHost(win);
   win.on('closed', () => {
     agentBrowser.close();
+    pcOverlay.setHost(null);
+    pcOverlay.close();
     win = null;
   });
   void win.loadURL(`${ORIGIN}/index.html`);
 }
 
+const FORMAT_SIZES: Record<string, { width: number; height: number }> = { tiktok: { width: 1080, height: 1920 }, youtube: { width: 1920, height: 1080 }, square: { width: 1080, height: 1080 } };
+const VOICE_IDS = new Set(['off', 'us-male', 'us-female', 'uk-male', 'uk-female']);
+const videoPrefs = { fmt: 'tiktok', len: 'auto', sound: 'on', voice: 'off' };
+const ttsWait = new Map<string, { resolve: (m: Record<string, unknown>) => void; reject: (e: string) => void }>();
+
+function speak(voice: string, lines: string[], files: string[]): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    if (!engine) return reject('The engine is not running.');
+    const id = `tts-${crypto.randomBytes(6).toString('hex')}`;
+    const timer = setTimeout(() => {
+      ttsWait.delete(id);
+      reject('The narrator took too long.');
+    }, 15 * 60 * 1000);
+    ttsWait.set(id, {
+      resolve: (m) => {
+        clearTimeout(timer);
+        resolve(m);
+      },
+      reject: (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    });
+    engine.send({ type: 'tts', id, voice, lines, files });
+  });
+}
+
 function startEngine(): void {
   engine = new EngineProcess(enginePath(), { LMX_MODELS: modelsDir(), ...(settings.maxSpeed ? { LMX_ALLCORES: '1' } : { LMX_NOPIPE: '1' }) });
   engine.on('message', (m) => {
-    if (m && m.type === 'tool_exec') void runBrowserTool(m);
+    if (m && typeof m === 'object') pcOverlay.engineMessage(m);
+    if (m && typeof m.id === 'string' && ttsWait.has(m.id)) {
+      const w = ttsWait.get(m.id);
+      if (m.type === 'tts_done') {
+        ttsWait.delete(m.id);
+        w?.resolve(m);
+      } else if (m.type === 'error') {
+        ttsWait.delete(m.id);
+        w?.reject(String(m.message ?? 'The narrator failed.'));
+      }
+      return;
+    }
+    if (m && typeof m.id === 'string' && engineWait.has(m.id)) {
+      const w = engineWait.get(m.id)!;
+      if (w.types.includes(String(m.type)) || m.type === 'error') {
+        engineWait.delete(m.id);
+        w.done(m);
+      }
+      return;
+    }
+    if (m && typeof m.id === 'string' && pcOverlay.owns(m.id)) {
+      const hidden = pcOverlay.hides(m.id);
+      pcOverlay.onEngine(m);
+      if (hidden) return;
+    }
+    if (m && m.type === 'tool_exec') void (m.name === 'video' ? runVideoTool(m) : runBrowserTool(m));
+    if (m && m.type === 'image_done' && typeof m.path === 'string') {
+      void finishImage(m).then(() => toUI(m));
+      return;
+    }
+    if (m && m.type === 'error' && typeof m.message === 'string' && m.message.startsWith('model-damaged:')) {
+      const model = m.message.slice(14);
+      toUI({ ...m, message: 'A model file on your drive is damaged. Checking the files now; a repair download button appears here in a minute or two.' });
+      void downloads.repair(model);
+      return;
+    }
     toUI(m);
   });
   const logFile = path.join(app.getPath('userData'), 'engine.log');
@@ -277,6 +464,7 @@ function startEngine(): void {
   }
   engine.on('log', (line: string) => {
     console.log(`[engine] ${line}`);
+    pcOverlay.engineLog(line);
     try {
       if (fsSync.statSync(logFile).size < 4_000_000) fsSync.appendFileSync(logFile, `[${new Date().toISOString()}] ${line}\n`);
     } catch {
@@ -284,6 +472,7 @@ function startEngine(): void {
   });
   engine.on('status', (s: { running: boolean; error: string | null }) => {
     engineStatus = s;
+    if (!s.running && pcOverlay.running()) pcOverlay.close();
     toUI({ type: 'engine_status', ...s });
   });
   engine.start();
@@ -327,6 +516,69 @@ if (!gotLock) {
     settings = loadSettings();
     agentBrowser.engine = settings.agentSearch ?? 'duckduckgo';
     protocol.handle('lmx', serveUI);
+    videoMaker.init();
+    ipcMain.handle('lmx:mediaUrl', (e, p: unknown) => (fromOurUI(e.senderFrame?.url) && typeof p === 'string' ? videoMaker.mediaUrl(ORIGIN, p) : null));
+    ipcMain.handle('lmx:existing', (e, list: unknown) => (fromOurUI(e.senderFrame?.url) && Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string' && fsSync.existsSync(p)) : []));
+    ipcMain.handle('lmx:videosDir', (e) => (fromOurUI(e.senderFrame?.url) ? videosDir() : null));
+ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
+  if (!fromOurUI(e.senderFrame?.url) || !p || typeof p !== 'object') return false;
+  const q = p as { fmt?: unknown; len?: unknown; sound?: unknown; voice?: unknown };
+  if (q.sound === 'on' || q.sound === 'off') videoPrefs.sound = q.sound;
+  if (typeof q.len === 'string' && (q.len === 'auto' || (/^\d+$/.test(q.len) && Number(q.len) >= 1 && Number(q.len) <= 300))) videoPrefs.len = q.len;
+  if (typeof q.fmt === 'string' && FORMAT_SIZES[q.fmt]) videoPrefs.fmt = q.fmt;
+  if (typeof q.voice === 'string' && VOICE_IDS.has(q.voice)) videoPrefs.voice = q.voice;
+  return true;
+});
+    ipcMain.handle('lmx:imagesDir', (e) => (fromOurUI(e.senderFrame?.url) ? imagesDir() : null));
+    ipcMain.handle('lmx:copyImage', async (e, p: unknown) => {
+      if (!fromOurUI(e.senderFrame?.url) || typeof p !== 'string' || !/\.(png|jpe?g|webp)$/i.test(p) || !fsSync.existsSync(p)) return false;
+      const img = nativeImage.createFromPath(p);
+      if (img.isEmpty()) return false;
+      try {
+        await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })]);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    ipcMain.handle('lmx:deleteVideo', async (e, req: unknown) => {
+      if (!fromOurUI(e.senderFrame?.url) || !req || typeof req !== 'object') return 0;
+      const { files, folder } = req as { files?: unknown; folder?: unknown };
+      const under = (p: string, root: string) => path.resolve(p).toLowerCase().startsWith(path.resolve(root).toLowerCase() + path.sep);
+      const thumbs = path.join(app.getPath('userData'), 'video-thumbs');
+      let n = 0;
+      for (const f of Array.isArray(files) ? files : []) {
+        if (typeof f !== 'string' || !fsSync.existsSync(f)) continue;
+        const ithumbs = path.join(app.getPath('userData'), 'image-thumbs');
+        const ok = (saveRoots('Videos').some((d) => under(f, d)) && /\.(mp4|webm|m4v|mov)$/i.test(f)) || (saveRoots('Images').some((d) => under(f, d)) && /\.(png|jpe?g|webp)$/i.test(f)) || (under(f, thumbs) && /\.jpg$/i.test(f)) || (under(f, ithumbs) && /\.jpg$/i.test(f)) || under(f, videoProjectsDir());
+        if (!ok) continue;
+        try {
+          if (under(f, thumbs) || under(f, ithumbs)) fsSync.rmSync(f, { force: true });
+          else await shell.trashItem(path.resolve(f));
+          if (/\.png$/i.test(f) && saveRoots('Images').some((d) => under(f, d))) fsSync.rmSync(latentOf(f), { force: true });
+          n += 1;
+        } catch {
+        }
+      }
+      if (typeof folder === 'string' && under(folder, videoProjectsDir()) && fsSync.existsSync(folder)) {
+        try {
+          await shell.trashItem(path.resolve(folder));
+          n += 1;
+        } catch {
+        }
+      }
+      return n;
+    });
+    ipcMain.handle('lmx:videoWorkspace', (e, id: unknown) => {
+      if (!fromOurUI(e.senderFrame?.url) || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
+      const dir = path.join(videoProjectsDir(), id);
+      try {
+        fsSync.mkdirSync(dir, { recursive: true });
+        return dir;
+      } catch {
+        return null;
+      }
+    });
 
     session.defaultSession.setPermissionRequestHandler((_wc, perm, cb, details) => {
       const audioOnly = perm === 'media' && ((details as { mediaTypes?: string[] }).mediaTypes ?? []).every((t) => t === 'audio');
@@ -339,6 +591,24 @@ if (!gotLock) {
       if (!msg || typeof msg !== 'object') return false;
       const type = (msg as { type?: unknown }).type;
       if (typeof type !== 'string' || !ALLOWED.has(type)) return false;
+      if (type === 'image') {
+        const im = msg as Record<string, unknown>;
+        if (typeof im.out === 'string' && im.out) im.latent_out = latentOf(im.out);
+        if (typeof im.edit_of === 'string' && im.edit_of) {
+          const l = latentOf(im.edit_of);
+          if (fsSync.existsSync(l)) im.init = l;
+        }
+        delete im.edit_of;
+      }
+      if (type === 'generate') {
+        const g = msg as { id?: unknown; agent?: { pc?: unknown } };
+        if (g.agent?.pc === true && typeof g.id === 'string') {
+          const ok = engine?.send(msg) ?? false;
+          if (ok) pcOverlay.start(g.id);
+          return ok;
+        }
+      }
+      if (type === 'tool_answer') pcOverlay.answered((msg as { id?: unknown }).id);
       return engine?.send(msg) ?? false;
     });
 
@@ -420,10 +690,12 @@ if (!gotLock) {
       return true;
     });
 
-    ipcMain.handle('lmx:theme', (e, theme: unknown) => {
-      if (!fromOurUI(e.senderFrame?.url) || !win || (theme !== 'dark' && theme !== 'light')) return false;
-      win.setTitleBarOverlay(theme === 'dark' ? { color: '#181817', symbolColor: '#B9B7B1', height: 39 } : { color: '#efede8', symbolColor: '#3a3833', height: 39 });
-      win.setBackgroundColor(theme === 'dark' ? '#141413' : '#f7f6f3');
+    ipcMain.handle('lmx:theme', (e, colors: unknown) => {
+      if (!fromOurUI(e.senderFrame?.url) || !win || !colors || typeof colors !== 'object') return false;
+      const { bar, symbols, back } = colors as Record<string, unknown>;
+      if (!isColor(bar) || !isColor(symbols) || !isColor(back)) return false;
+      if (process.platform !== 'darwin') win.setTitleBarOverlay({ color: bar, symbolColor: symbols, height: BAR_HEIGHT });
+      win.setBackgroundColor(back);
       return true;
     });
 
@@ -587,6 +859,63 @@ if (!gotLock) {
       if (!fromOurUI(e.senderFrame?.url) || typeof p !== 'string' || !fsSync.existsSync(p)) return false;
       shell.showItemInFolder(p);
       return true;
+    });
+
+    ipcMain.handle('lmx:pcPermission', (e) => {
+      if (!fromOurUI(e.senderFrame?.url)) return null;
+      const mac = process.platform === 'darwin';
+      return {
+        platform: process.platform,
+        accessibility: mac ? systemPreferences.isTrustedAccessibilityClient(false) : true,
+        microphone: mac ? systemPreferences.getMediaAccessStatus('microphone') : 'granted',
+        wayland: process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || (!!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY)),
+      };
+    });
+
+    ipcMain.handle('lmx:pcPermissionAsk', async (e, kind: unknown) => {
+      if (!fromOurUI(e.senderFrame?.url) || process.platform !== 'darwin') return false;
+      const pane = (p: string) => void shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${p}`);
+      if (kind === 'accessibility') {
+        const ok = systemPreferences.isTrustedAccessibilityClient(true);
+        if (!ok) pane('Privacy_Accessibility');
+        return ok;
+      }
+      if (kind === 'microphone') return systemPreferences.askForMediaAccess('microphone');
+      if (kind === 'input') {
+        pane('Privacy_ListenEvent');
+        return true;
+      }
+      return false;
+    });
+
+    ipcMain.handle('lmx:pcVoice', (e, cfg: unknown) => {
+      if (!fromOurUI(e.senderFrame?.url) || !cfg || typeof cfg !== 'object') return false;
+      const c = cfg as { whisper?: unknown; lang?: unknown; mic?: unknown; gen?: { model?: unknown; variant?: unknown; context?: unknown; turbo?: unknown; think_limit?: unknown } };
+      const g = c.gen ?? {};
+      if (typeof c.whisper !== 'string' || !/^[\w.-]{1,40}$/.test(c.whisper) || typeof g.model !== 'string' || !/^[\w.-]{1,80}$/.test(g.model)) return false;
+      return pcOverlay.startVoice({
+        whisper: c.whisper,
+        lang: typeof c.lang === 'string' ? c.lang.slice(0, 12) : 'auto',
+        mic: typeof c.mic === 'string' ? c.mic.slice(0, 200) : 'default',
+        gen: {
+          model: g.model,
+          variant: typeof g.variant === 'string' ? g.variant.slice(0, 80) : undefined,
+          context: typeof g.context === 'number' && g.context > 0 ? Math.min(g.context, 1_048_576) : 32768,
+          turbo: g.turbo === true,
+          think_limit: typeof g.think_limit === 'number' ? g.think_limit : undefined,
+        },
+      });
+    });
+
+    ipcMain.handle('lmx:openMediaDir', async (e, kind: unknown) => {
+      if (!fromOurUI(e.senderFrame?.url) || (kind !== 'videos' && kind !== 'images')) return false;
+      const dir = kind === 'videos' ? videosDir() : imagesDir();
+      try {
+        fsSync.mkdirSync(dir, { recursive: true });
+      } catch {
+        return false;
+      }
+      return (await shell.openPath(dir)) === '';
     });
 
     ipcMain.handle('lmx:copy', (e, text: unknown) => {

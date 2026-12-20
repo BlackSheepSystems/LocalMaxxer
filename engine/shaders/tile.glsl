@@ -61,6 +61,17 @@ void dec8(U32 w, F32 sc, uint kind, uint cols, uint row, uint k0, uint part, out
     } else if (kind == 2u) {
         uint base = row * cols + k0 + part * 8u;
         for (uint e = 0u; e < 8u; e++) v[e] = uintBitsToFloat(w.v[base + e]);
+    } else if (kind == 4u) {
+        uint bo = (row * (cols >> 5) + (k0 >> 5)) * 18u;
+        uint dw = w.v[bo >> 2];
+        float d = unpackHalf2x16((bo & 2u) != 0u ? (dw >> 16) : (dw & 0xFFFFu)).x;
+        uint qo = bo + 2u + (part & 1u) * 8u;
+        uint sh = (part >> 1) * 4u;
+        for (uint e = 0u; e < 8u; e++) {
+            uint o = qo + e;
+            uint by = (w.v[o >> 2] >> (8u * (o & 3u))) & 0xFFu;
+            v[e] = (float((by >> sh) & 15u) - 8.0) * d;
+        }
     } else {
         dec8_q4k(w, cols, row, k0, part, v);
     }

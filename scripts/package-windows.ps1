@@ -55,6 +55,7 @@ $stage = Join-Path $work 'LocalMaxxer'
 Copy-Item $Electron $stage -Recurse
 Rename-Item (Join-Path $stage 'electron.exe') 'LocalMaxxer.exe'
 & (Join-Path $PSScriptRoot 'set-exe-icon.ps1') -Exe (Join-Path $stage 'LocalMaxxer.exe') -Icon (Join-Path $Root 'app\assets\icon.ico')
+& (Join-Path $PSScriptRoot 'set-exe-info.ps1') -Exe (Join-Path $stage 'LocalMaxxer.exe') -Version $pkg.version
 Remove-Item (Join-Path $stage 'resources\default_app.asar') -ErrorAction SilentlyContinue
 $appDst = Join-Path $stage 'resources\app'
 New-Item -ItemType Directory -Force $appDst | Out-Null

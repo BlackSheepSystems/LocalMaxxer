@@ -1,0 +1,26 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 x;
+    F32 y;
+    uint rows;
+    uint cols;
+    uint xs;
+    uint ys;
+    uint mode;
+} p;
+
+void main() {
+    uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 256u + gl_LocalInvocationID.x;
+    if (i >= p.rows * p.cols) return;
+    uint r = i / p.cols;
+    uint c = i % p.cols;
+    float v = p.x.v[r * p.xs + c];
+    if (p.mode == 0u) p.y.v[c * p.ys + r] = v;
+    else p.y.v[r * p.ys + c] = v;
+}

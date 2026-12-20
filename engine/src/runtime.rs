@@ -58,7 +58,25 @@ impl Drop for Engine {
     }
 }
 
+pub static WARMING: AtomicBool = AtomicBool::new(false);
+
+struct Warming;
+
+impl Drop for Warming {
+    fn drop(&mut self) {
+        WARMING.store(false, Ordering::Relaxed);
+    }
+}
+
+pub fn start_ram_warm(e: &Engine) {
+    let mut gpu = e.gpu.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(st) = gpu.as_mut() {
+        st.model.start_warm_reported();
+    }
+}
+
 pub fn warm(engine: std::sync::Weak<Engine>) {
+    let _on = Warming;
     let t0 = std::time::Instant::now();
     let mut total = 0;
     loop {
@@ -69,7 +87,6 @@ pub fn warm(engine: std::sync::Weak<Engine>) {
         total += filled;
         if filled == 0 {
             ipc::log("info", format!("gpu cache filled with {total} experts in {:.1}s", t0.elapsed().as_secs_f64()));
-            st.model.start_warm(false);
             return;
         }
         drop(gpu);
@@ -209,6 +226,36 @@ impl GpuState {
         self.model.maintain_n(acc + 1, 3)?;
         Ok((d[..acc].to_vec(), next))
     }
+    fn check(&mut self, anchor: u32, guess: &[u32], params: &GenParams, rng: &mut u64) -> Result<(Vec<u32>, u32), String> {
+        let (s, c) = self.live.as_mut().ok_or("no active session")?;
+        let mut toks = Vec::with_capacity(guess.len() + 1);
+        toks.push(anchor);
+        toks.extend_from_slice(guess);
+        let before = s.clone();
+        let lg = match self.model.forward_verify(s, &toks, false) {
+            Ok(v) => v,
+            Err(e) => {
+                self.live = None;
+                return Err(e);
+            }
+        };
+        let vocab = lg.len() / toks.len();
+        let mut acc = 0;
+        let next = loop {
+            let t = model::sample(&lg[acc * vocab..(acc + 1) * vocab], params.temp, params.top_k, params.top_p, rng);
+            if acc == guess.len() || t != guess[acc] {
+                break t;
+            }
+            acc += 1;
+        };
+        if acc < guess.len() {
+            self.model.rollback_to(s, &before, &toks, acc)?;
+        }
+        c.extend_from_slice(&toks[..=acc]);
+        self.model.maintain_n(acc + 1, 3)?;
+        Ok((guess[..acc].to_vec(), next))
+    }
+
     fn mark(&mut self) -> Result<(), String> {
         self.snap = None;
         self.model.snapshot()?;
@@ -349,6 +396,7 @@ pub fn load(id: &str, threads: usize, context: usize, prefer: Option<&str>, turb
 }
 
 pub const PREFILL_SWAPS_PER_TOKEN: usize = 4;
+const LFM_QUICK_THINK: usize = 160;
 
 #[derive(Clone)]
 pub struct GenParams {
@@ -359,14 +407,16 @@ pub struct GenParams {
     pub max_tokens: usize,
     pub think_limit: usize,
     pub no_tools: bool,
+    pub act_first: bool,
+    pub copy_ahead: bool,
 }
 
 impl GenParams {
     pub fn for_effort(effort: Effort, max_tokens: usize) -> GenParams {
         if effort == Effort::Off {
-            GenParams { effort, temp: 0.7, top_k: 20, top_p: 0.8, max_tokens, think_limit: 0, no_tools: false }
+            GenParams { effort, temp: 0.7, top_k: 20, top_p: 0.8, max_tokens, think_limit: 0, no_tools: false, act_first: false, copy_ahead: false }
         } else {
-            GenParams { effort, temp: 1.0, top_k: 20, top_p: 0.95, max_tokens, think_limit: 0, no_tools: false }
+            GenParams { effort, temp: 1.0, top_k: 20, top_p: 0.95, max_tokens, think_limit: 0, no_tools: false, act_first: false, copy_ahead: false }
         }
     }
 }
@@ -412,6 +462,20 @@ struct Turn {
     reused: usize,
     ttft_ms: f64,
     secs: f64,
+}
+
+fn seen_before(all: &[u32], most: usize) -> Vec<u32> {
+    let n = all.len();
+    for len in [4usize, 3, 2] {
+        if n <= len {
+            continue;
+        }
+        let tail = &all[n - len..];
+        if let Some(j) = (0..n - len).rev().find(|&j| &all[j..j + len] == tail) {
+            return all[j + len..(j + len + most).min(n)].to_vec();
+        }
+    }
+    Vec::new()
 }
 
 fn run_turn(engine: &Engine, id: &str, ids: &[u32], params: &GenParams, cancel: &AtomicBool, base_len: usize) -> Result<Turn, String> {
@@ -491,17 +555,19 @@ fn run_turn(engine: &Engine, id: &str, ids: &[u32], params: &GenParams, cancel: 
         think_n: 0,
         call: None,
         calls: Vec::new(),
-        tc: (tok.special("<tool_call>"), tok.special("</tool_call>")),
+        tc: if tok.lfm_tools { (tok.special("<|tool_call_start|>"), tok.special("<|tool_call_end|>")) } else { (tok.special("<tool_call>"), tok.special("</tool_call>")) },
+        lfm: tok.lfm_tools,
     };
     let has_df = gpu_guard.as_ref().map(|st| st.model.drafter.is_some()).unwrap_or(false);
     let (mut ema, mut cool) = (3.0f32, if has_df { 3usize } else { 0 });
     let (mut rate_s, mut rate_p, mut tries) = (0f64, 0f64, 0usize);
     let mut bans: Vec<u32> = Vec::new();
-    if params.effort == Effort::Off && tok.style == tokenizer::ChatStyle::ThinkPlain {
+    if params.effort == Effort::Off && tok.style == tokenizer::ChatStyle::ThinkPlain && !tok.lfm_tools {
         bans.extend(tok.special("<think>"));
     }
     if params.no_tools {
         bans.extend(tok.special("<tool_call>"));
+        bans.extend(tok.special("<|tool_call_start|>"));
     }
     let pick = |lg: &[f32], rng: &mut u64| -> u32 {
         if bans.iter().all(|&b| b as usize >= lg.len()) {
@@ -516,12 +582,35 @@ fn run_turn(engine: &Engine, id: &str, ids: &[u32], params: &GenParams, cancel: 
         model::sample(&v, params.temp, params.top_k, params.top_p, rng)
     };
     let has_df = has_df && !params.no_tools;
-    let think_cut = if out.harmony.is_none() && params.think_limit > 0 { out.think_end } else { None };
+    let think_limit = if tok.lfm_tools && params.effort == Effort::Off { if params.think_limit == 0 { LFM_QUICK_THINK } else { params.think_limit.min(LFM_QUICK_THINK) } } else { params.think_limit };
+    let think_cut = if out.harmony.is_none() && think_limit > 0 { out.think_end } else { None };
     let mut next = logits.as_ref().map(|lg| pick(lg, &mut rng));
+    if let (true, true, Some(tc)) = (params.act_first, next.is_some(), out.tc.0) {
+        let mut lead = vec![tc];
+        if !out.lfm {
+            lead.extend(tok.encode("\n<function=computer>\n<parameter=action>\n"));
+        }
+        let end = lead.pop();
+        if !lead.is_empty() {
+            for &t in &lead {
+                out.push(t);
+            }
+            run(&mut gpu_guard, &engine.model, &mut s, &lead, false, 3);
+        }
+        next = end;
+    }
+    let mut written: Vec<u32> = if params.copy_ahead && has_df { ids.to_vec() } else { Vec::new() };
+    if let (false, Some(tc)) = (written.is_empty(), out.call.as_ref().and(out.tc.0)) {
+        written.push(tc);
+        if !out.lfm {
+            written.extend(tok.encode("\n<function=computer>\n<parameter=action>\n"));
+            written.pop();
+        }
+    }
     'gen: while !cancelled && out.n < max_tokens {
         let Some(mut t) = next else { break };
         if let Some(te) = think_cut {
-            if out.thinking && out.think_n >= params.think_limit {
+            if out.thinking && out.think_n >= think_limit {
                 t = te;
             }
         }
@@ -536,6 +625,29 @@ fn run_turn(engine: &Engine, id: &str, ids: &[u32], params: &GenParams, cancel: 
         let left = max_tokens - out.n;
         if left == 0 {
             break;
+        }
+        if !written.is_empty() {
+            written.push(t);
+            let guess = if out.call.is_some() { seen_before(&written, left.min(7)) } else { Vec::new() };
+            if guess.len() >= 2 {
+                match gpu_guard.as_mut().unwrap().check(t, &guess, params, &mut rng) {
+                    Ok((acc, nt)) => {
+                        for &a in &acc {
+                            if stops.contains(&a) {
+                                break 'gen;
+                            }
+                            out.push(a);
+                            written.push(a);
+                        }
+                        next = Some(nt);
+                    }
+                    Err(e) => {
+                        ipc::log("error", format!("GPU forward failed: {e}"));
+                        next = None;
+                    }
+                }
+                continue;
+            }
         }
         if has_df && cool == 0 {
             let k = (if ema > 4.0 { 7 } else if ema > 2.5 { 5 } else if ema > 1.2 { 3 } else { 2 }).min(left);
@@ -557,6 +669,9 @@ fn run_turn(engine: &Engine, id: &str, ids: &[u32], params: &GenParams, cancel: 
                             break 'gen;
                         }
                         out.push(a);
+                        if !written.is_empty() {
+                            written.push(a);
+                        }
                     }
                     next = Some(nt);
                 }
@@ -588,7 +703,9 @@ fn run_turn(engine: &Engine, id: &str, ids: &[u32], params: &GenParams, cancel: 
     engine.save_usage();
     out.flush();
     if let Some(buf) = out.call.take() {
-        if let Some(c) = parse_call(&buf) {
+        if out.lfm {
+            out.calls.extend(parse_lfm_calls(&buf));
+        } else if let Some(c) = parse_call(&buf) {
             out.calls.push(c);
         }
     }
@@ -609,8 +726,12 @@ fn done_json(t: &Turn, total_n: usize, secs: f64, ttft: f64) -> Json {
 
 pub static PRIME_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn prime(engine: &Engine, effort: Effort) -> Result<bool, String> {
-    let ids = tokenizer::chat_prompt_full(&engine.tok, &[ChatMessage::new("system", tools::STATIC_PROMPT)], effort, Some(&tools::schema()), false)?;
+pub fn prime(engine: &Engine, effort: Effort, video: bool) -> Result<bool, String> {
+    let mut base = vec![ChatMessage::new("system", tools::STATIC_PROMPT)];
+    if video {
+        base.push(ChatMessage::new("system", tools::VIDEO_SKILL));
+    }
+    let ids = tokenizer::chat_prompt_full(&engine.tok, &base, effort, Some(&tools::schema()), false)?;
     PRIME_STOP.store(false, Ordering::Relaxed);
     let mut g = engine.gpu.lock().unwrap_or_else(|e| e.into_inner());
     let Some(st) = g.as_mut() else { return Ok(false) };
@@ -632,6 +753,7 @@ pub fn prime(engine: &Engine, effort: Effort) -> Result<bool, String> {
 }
 
 pub fn generate(engine: Arc<Engine>, id: String, messages: Vec<ChatMessage>, params: GenParams, cancel: Arc<AtomicBool>) {
+    let _perf = crate::os::perf_hold();
     let ids = match tokenizer::chat_prompt(&engine.tok, &messages, params.effort) {
         Ok(ids) => ids,
         Err(e) => {
@@ -672,7 +794,7 @@ fn skip_tool(id: &str, cid: &str, call: &tokenizer::ToolCall, title: &str, model
 
 fn args_json(c: &tokenizer::ToolCall) -> Json {
     let mut j = Json::obj();
-    for (k, v) in &c.args {
+    for (k, v) in c.args.iter().filter(|(k, _)| k != "brief") {
         j.push(k, v.as_str());
     }
     j
@@ -708,7 +830,8 @@ fn run_tool(id: &str, cid: &str, call: &tokenizer::ToolCall, cfg: &tools::AgentC
         let doc_path = if call.name == "browser" { None } else { tools::arg(call, "path").map(|p| tools::resolve(cfg, p).display().to_string()) };
         ipc::send(&base().set("type", "tool_exec").set("workspace", cfg.workspace.display().to_string()).set("resolved", doc_path.as_deref()).set("focus", focus));
         let slow = tools::arg(call, "action").map(|a| a.trim().eq_ignore_ascii_case("download")).unwrap_or(false);
-        match wait_until(rx, cid, cancel, Some(Instant::now() + std::time::Duration::from_secs(if slow { 200 } else { 75 }))) {
+        let limit = if call.name == "video" { 1500 } else if slow { 200 } else { 75 };
+        match wait_until(rx, cid, cancel, Some(Instant::now() + std::time::Duration::from_secs(limit))) {
             Some(AgentMsg::Output { ok, text, title, model, path, added, removed, .. }) => {
                 let title = title.unwrap_or_else(|| match tools::arg(call, "action").unwrap_or(call.name.as_str()) {
                     "search" | "web_search" => format!("Searched the web for “{}”", tools::arg(call, "query").unwrap_or("")),
@@ -741,11 +864,189 @@ fn run_tool(id: &str, cid: &str, call: &tokenizer::ToolCall, cfg: &tools::AgentC
     out
 }
 
+struct PcGuard(Arc<AtomicBool>, u64);
+
+impl PcGuard {
+    fn start(cancel: &Arc<AtomicBool>) -> PcGuard {
+        let s = crate::desktop::arm();
+        crate::desktop::cursor(s, true);
+        let done = Arc::new(AtomicBool::new(false));
+        let (c, d) = (Arc::clone(cancel), Arc::clone(&done));
+        std::thread::spawn(move || {
+            while !d.load(Ordering::Relaxed) && crate::desktop::current(s) {
+                if crate::desktop::STOP.load(Ordering::Relaxed) {
+                    c.store(true, Ordering::Relaxed);
+                }
+                if c.load(Ordering::Relaxed) {
+                    crate::desktop::STOP.store(true, Ordering::Relaxed);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            if !crate::desktop::current(s) {
+                c.store(true, Ordering::Relaxed);
+            }
+        });
+        PcGuard(done, s)
+    }
+}
+
+impl Drop for PcGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+        crate::desktop::cursor(self.1, false);
+        crate::desktop::disarm(self.1);
+    }
+}
+
+fn compact_views(messages: &mut [ChatMessage]) {
+    let mark = crate::desktop::MARK;
+    let idx: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| m.content.contains(mark)).map(|(i, _)| i).collect();
+    if idx.len() < 2 || messages.iter().map(|m| m.content.len()).sum::<usize>() < 40_000 {
+        return;
+    }
+    for &i in &idx[..idx.len() - 1] {
+        let c = &messages[i].content;
+        let at = c.find(mark).unwrap_or(0);
+        let task = c.rfind(PC_TASK).filter(|t| *t > at).map(|t| c[t..].to_string()).unwrap_or_default();
+        messages[i].content = format!("{}(older screen, no longer listed)\n{task}", &c[..at]);
+    }
+}
+
+const PC_TASK: &str = "[Task] ";
+
+struct PcSession {
+    key: String,
+    messages: Vec<ChatMessage>,
+    pending: String,
+}
+
+static PC_SESSION: std::sync::Mutex<Option<PcSession>> = std::sync::Mutex::new(None);
+const PC_SESSION_CHARS: usize = 16_000;
+const STUCK_HINT: usize = 4;
+const STUCK_STOP: usize = 12;
+const SAME_STOP: usize = 5;
+
+impl PcSession {
+    fn open(key: &str, notes: &[ChatMessage]) -> PcSession {
+        let view = crate::desktop::look().unwrap_or_else(|e| format!("The screen could not be read: {e}"));
+        let mut messages = vec![ChatMessage::new("system", format!("{}\n\n{}", tools::PC_PROMPT, tools::pc_context()))];
+        messages.extend(notes.iter().filter(|m| m.role == "system").cloned());
+        PcSession { key: key.to_string(), messages, pending: format!("[Screen now] {view}") }
+    }
+
+    fn current(key: &str, notes: &[ChatMessage], slot: &mut Option<PcSession>) -> PcSession {
+        let size = |s: &PcSession| s.pending.len() + s.messages.iter().skip(1).map(|m| m.content.len()).sum::<usize>();
+        match slot.take().filter(|s| !key.is_empty() && s.key == key && size(s) < PC_SESSION_CHARS) {
+            Some(mut s) => {
+                if let Ok(Some(t)) = crate::desktop::since() {
+                    let gap = if s.pending.is_empty() { "" } else { "\n" };
+                    s.pending.push_str(&format!("{gap}[Screen changed] {t}"));
+                }
+                s
+            }
+            None => PcSession::open(key, notes),
+        }
+    }
+
+    fn with(&self, rest: &str) -> Vec<ChatMessage> {
+        let mut m = self.messages.clone();
+        let gap = if self.pending.is_empty() { "" } else { "\n" };
+        m.push(ChatMessage::new("user", format!("{}{gap}{rest}", self.pending)));
+        m
+    }
+}
+
+static PRIME_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn pc_prime(engine: &Engine, key: &str, notes: Vec<ChatMessage>, effort: Effort) -> Result<(usize, usize), String> {
+    let seq = PRIME_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    PRIME_STOP.store(false, Ordering::SeqCst);
+    let t0 = Instant::now();
+    while WARMING.load(Ordering::Relaxed) && t0.elapsed().as_secs() < 20 {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    let tools_json = tools::pc_schema();
+    let (a, b, base) = {
+        let mut slot = PC_SESSION.lock().unwrap_or_else(|e| e.into_inner());
+        let s = PcSession::current(key, &notes, &mut slot);
+        let (one, two) = (s.with("[Task] a"), s.with("[Screen changed] b"));
+        *slot = Some(s);
+        let ids = |m: &[ChatMessage]| tokenizer::chat_prompt_with(&engine.tok, m, effort, Some(&tools_json));
+        (ids(&one)?, ids(&two)?, tokenizer::chat_prompt_full(&engine.tok, &one[..1], effort, Some(&tools_json), false)?.len())
+    };
+    let n = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let ids = &a[..n];    let stop = || PRIME_STOP.load(Ordering::SeqCst) || PRIME_SEQ.load(Ordering::SeqCst) != seq;
+    let mut g = engine.gpu.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(st) = g.as_mut() else { return Ok((0, 0)) };
+    if stop() {
+        return Ok((0, n));
+    }
+    let mut probe = ids.to_vec();
+    probe.push(0);
+    let start = st.prepare(&probe)?;
+    let chunk = st.model.prefill_chunk();
+    let mut at = start;
+    for (end, is_base) in [(base.min(n), true), (n, false)] {
+        while at < end {
+            if stop() {
+                return Ok((at - start, n));
+            }
+            let to = (at + chunk).min(end);
+            st.feed(&ids[at..to], false, PREFILL_SWAPS_PER_TOKEN * (to - at))?;
+            at = to;
+        }
+        if is_base && start < end {
+            st.mark_base()?;
+        }
+    }
+    if start <= base {
+        st.mark()?;
+    }
+    Ok((n - start, n))
+}
+
+fn claims_done(text: &str) -> bool {
+    let t = text.trim().to_lowercase();
+    !t.ends_with('?') && ["done", "opened", "typed", "clicked", "pressed", "created", "started", "launched", "closed", "saved", "added", "moved", "searched", "navigated", "switched", "went to", "i've ", "i have ", "is open", "is now", "are now", "now open", "completed", "finished"].iter().any(|w| t.contains(w))
+}
 pub fn generate_agent(engine: Arc<Engine>, id: String, mut messages: Vec<ChatMessage>, params: GenParams, cancel: Arc<AtomicBool>, cfg: tools::AgentCfg, rx: std::sync::mpsc::Receiver<AgentMsg>) {
-    let tools_json = tools::schema();
-    messages.insert(0, ChatMessage::new("system", tools::STATIC_PROMPT));
-    messages.insert(1, ChatMessage::new("system", tools::system_prompt(&cfg)));
-    let base_len = tokenizer::chat_prompt_full(&engine.tok, &messages[..1], params.effort, Some(&tools_json), false).map(|v| v.len()).unwrap_or(0);
+    let _perf = crate::os::perf_hold();
+    let tools_json = if cfg.pc { tools::pc_schema() } else { tools::schema() };
+    let video_skill = !cfg.pc && (cfg.video || tools::wants_video(&messages));
+    let first_turn = !messages.iter().any(|m| m.role == "assistant");
+    let seed = format!("{}{}", cfg.workspace.display(), messages.iter().find(|m| m.role == "user").map(|m| m.content.as_str()).unwrap_or(""));
+    let _pc_guard = if cfg.pc { Some(PcGuard::start(&cancel)) } else { None };
+    let base_n = if cfg.pc {
+        if cfg.session.is_empty() {
+            let s = PcSession::open("", &[]);
+            let at = messages.iter().rposition(|m| m.role == "user").unwrap_or(0);
+            if let Some(u) = messages.get_mut(at) {
+                u.content = format!("{}\n{PC_TASK}{}", s.pending, u.content);
+            }
+            messages.insert(0, s.messages[0].clone());
+        } else {
+            let task = messages.iter().rev().find(|m| m.role == "user").map(|m| m.content.clone()).unwrap_or_default();
+            let s = PcSession::current(&cfg.session, &messages, &mut PC_SESSION.lock().unwrap_or_else(|e| e.into_inner()));
+            messages = s.with(&format!("{PC_TASK}{task}"));
+        }
+        if first_turn {
+            ipc::send(&Json::obj().set("type", "skill").set("id", &id).set("name", "pc").set("label", "PC Maxxer"));
+        }
+        1
+    } else if video_skill {
+        messages.insert(0, ChatMessage::new("system", tools::STATIC_PROMPT));
+        messages.insert(1, ChatMessage::new("system", tools::VIDEO_SKILL));
+        messages.insert(2, ChatMessage::new("system", &format!("{} {}", tools::system_prompt(&cfg), tools::video_look(&seed))));
+        if first_turn {
+            ipc::send(&Json::obj().set("type", "skill").set("id", &id).set("name", "video").set("label", "Video maker"));
+        }
+        2
+    } else {
+        messages.insert(0, ChatMessage::new("system", tools::STATIC_PROMPT));
+        messages.insert(1, ChatMessage::new("system", tools::system_prompt(&cfg)));
+        1
+    };
+    let base_len = tokenizer::chat_prompt_full(&engine.tok, &messages[..base_n], params.effort, Some(&tools_json), false).map(|v| v.len()).unwrap_or(0);
     let mut always: std::collections::HashSet<String> = cfg.allow.iter().cloned().collect();
     let (mut total_n, mut secs, mut ttft) = (0usize, 0f64, None::<f64>);
     let (mut files, mut added, mut removed, mut actions) = (std::collections::HashSet::new(), 0usize, 0usize, 0usize);
@@ -753,13 +1054,27 @@ pub fn generate_agent(engine: Arc<Engine>, id: String, mut messages: Vec<ChatMes
     let started = Instant::now();
     let (mut web_used, mut force_answer) = (0usize, false);
     let question: String = messages.iter().rev().find(|m| m.role == "user").map(|m| m.content.chars().take(400).collect()).unwrap_or_default();
+    let (mut worked, mut trouble, mut nudged, mut nudged_now) = (false, String::new(), false, false);
+    let mut repeat = (String::new(), 0usize);
+    let mut seen: std::collections::HashMap<String, (String, usize)> = std::collections::HashMap::new();
+    let mut stuck = 0usize;
+    let mut agreed = false;
     let mut query = String::new();
     let research_over = |used: usize| used >= cfg.web_max || started.elapsed().as_secs() >= cfg.web_secs;
     let step_think = if params.think_limit == 0 { 0 } else { (params.think_limit * 3 / 8).max(params.think_limit.min(1000)) };
-    for step in 0..40 {
+    for step in 0..(if cfg.pc { 80 } else { 40 }) {
+        if cfg.pc {
+            compact_views(&mut messages);
+        }
         let mut params = params.clone();
         params.no_tools = force_answer;
         params.think_limit = step_think;
+        if cfg.pc {
+            params.temp = if step == 0 { 0.0 } else { 0.3 };
+            params.copy_ahead = true;
+            params.act_first = step == 0 || nudged_now;
+            nudged_now = false;
+        }
         let ids = match tokenizer::chat_prompt_with(&engine.tok, &messages, params.effort, Some(&tools_json)) {
             Ok(ids) => ids,
             Err(e) => {
@@ -781,12 +1096,48 @@ pub fn generate_agent(engine: Arc<Engine>, id: String, mut messages: Vec<ChatMes
         cm.reasoning = turn.reasoning.trim().to_string();
         cm.tool_calls = turn.calls.clone();
         messages.push(cm);
-        ipc::send(&Json::obj().set("type", "turn_end").set("id", &id).set("step", step).set("calls", turn.calls.len()));
+        let retry = cfg.pc && !nudged && turn.calls.is_empty() && !turn.cancelled && !turn.full && (!worked || !trouble.is_empty()) && claims_done(&turn.text);
+        ipc::send(&Json::obj().set("type", "turn_end").set("id", &id).set("step", step).set("calls", turn.calls.len()).set("retry", retry));
+        if retry && !cancel.load(Ordering::Relaxed) {
+            nudged = true;
+            nudged_now = true;
+            let why = if trouble.is_empty() { "You have not used the computer tool for this task yet, so nothing happened on the computer.".to_string() } else { format!("The last action did not work: {trouble}") };
+            messages.push(ChatMessage::new("user", format!("[Check] {why} Do it now with the computer tool. If it cannot be done, say that it did not work.")));
+            last = Some(turn);
+            continue;
+        }
         let stop = turn.cancelled || turn.calls.is_empty() || turn.full || force_answer;
         if !stop {
             let (mut refused, mut ran) = (0usize, 0usize);
+            let mut broke = false;
             for (k, call) in turn.calls.iter().enumerate() {
                 let cid = format!("{id}.{step}.{k}");
+                if broke {
+                    messages.push(ChatMessage::new("tool", "Not done, because the step before it did not work."));
+                    continue;
+                }
+                let more = cfg.pc && call.name == "computer" && turn.calls.get(k + 1).map(|c| c.name == "computer").unwrap_or(false);
+                let unasked = cfg.pc && !agreed && tools::arg(call, "confirmed").is_some();
+                let joined = if more || unasked {
+                    let mut c = call.clone();
+                    if unasked {
+                        c.args.retain(|(k, _)| k != "confirmed");
+                    }
+                    if more {
+                        c.args.push(("brief".into(), "true".into()));
+                    }
+                    Some(c)
+                } else {
+                    None
+                };
+                let call = joined.as_ref().unwrap_or(call);
+                let asked = if cfg.pc && call.name == "computer" && tools::arg(call, "action").map(|a| a.trim().eq_ignore_ascii_case("ask")).unwrap_or(false) {
+                    let q = tools::arg(call, "question").or(tools::arg(call, "text")).unwrap_or("Should I go on?").to_string();
+                    Some(tokenizer::ToolCall { name: "ask".into(), args: vec![("question".into(), q)] })
+                } else {
+                    None
+                };
+                let call = asked.as_ref().unwrap_or(call);
                 let web = tools::kind(&call.name) == "web";
                 if web && research_over(web_used) {
                     refused += 1;
@@ -802,12 +1153,54 @@ pub fn generate_agent(engine: Arc<Engine>, id: String, mut messages: Vec<ChatMes
                 let focus = format!("{query} {question}");
                 let mut o = run_tool(&id, &cid, call, &cfg, &mut always, &rx, &cancel, focus.trim());
                 ran += 1;
+                if cfg.pc && call.name == "ask" {
+                    agreed = o.ok;
+                }
+                if cfg.pc && call.name == "computer" {
+                    if o.ok {
+                        let looked = matches!(tools::arg(call, "action").unwrap_or("look").trim().to_lowercase().as_str(), "look" | "wait" | "move");
+                        worked = worked || !looked;
+                        if !looked {
+                            trouble.clear();
+                        }
+                    } else {
+                        trouble = o.model.chars().take(300).collect();
+                        broke = true;
+                    }
+                    let this = format!("{:?}", call.args);
+                    repeat = if this == repeat.0 && (!o.ok || o.model.contains(crate::desktop::SAME)) { (this, repeat.1 + 1) } else { (this, 0) };
+                    if repeat.1 > 0 {
+                        o.model.push_str("\n[You did exactly this before and it changed nothing. Do something different, or tell the user it did not work.]");
+                    }
+                }
                 if web {
                     web_used += 1;
                     if research_over(web_used) {
                         o.model.push_str("\n\n[Research limit reached. Answer the user now with what you found. Do not search or browse again.]");
                     } else {
                         o.model.push_str(&format!("\n\n[Web lookups used: {web_used} of {}. Answer as soon as you have enough.]", cfg.web_max));
+                    }
+                }
+                if !cfg.pc && !web && call.name != "ask" && call.name != "ask_user" {
+                    let same = seen.entry(format!("{}{:?}", call.name, call.args)).or_insert_with(|| (String::new(), 0));
+                    if same.0 == o.model {
+                        same.1 += 1;
+                    } else {
+                        *same = (o.model.clone(), 1);
+                    }
+                    let times = same.1;
+                    if o.ok && (o.added + o.removed > 0 || call.name == "video") {
+                        stuck = 0;
+                    } else if !o.ok {
+                        stuck += 1;
+                    }
+                    if stuck >= STUCK_STOP || (!o.ok && times >= SAME_STOP) {
+                        force_answer = true;
+                        o.model.push_str("\n\n[Too many steps in a row did not work, so the tools are now off. Tell the user in two or three plain sentences what went wrong and what you would try next. Do not say it is done.]");
+                    } else if stuck > 0 && stuck % STUCK_HINT == 0 && !o.ok {
+                        o.model.push_str(&format!("\n\n[{stuck} steps in a row did not work. Stop repeating this. Read the first error again, look at the lines before the one it names, or write that whole part of the file again in a simpler way.]"));
+                    } else if times > 1 && !o.ok {
+                        o.model.push_str("\n\n[You already did exactly this and got the same result. Doing it again will not help: change something else first.]");
                     }
                 }
                 actions += 1;
@@ -834,6 +1227,10 @@ pub fn generate_agent(engine: Arc<Engine>, id: String, mut messages: Vec<ChatMes
         }
     }
     let Some(t) = last else { return };
+    if cfg.pc && !cfg.session.is_empty() {
+        let pending = if cancel.load(Ordering::Relaxed) { "[The user stopped the last task.]".to_string() } else { String::new() };
+        *PC_SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(PcSession { key: cfg.session.clone(), messages, pending });
+    }
     let mut stats = done_json(&t, total_n, secs, ttft.unwrap_or(0.0));
     stats.push("actions", actions);
     stats.push("files_changed", files.len());
@@ -864,6 +1261,7 @@ struct Out<'a> {
     call: Option<String>,
     calls: Vec<tokenizer::ToolCall>,
     tc: (Option<u32>, Option<u32>),
+    lfm: bool,
 }
 
 impl Out<'_> {
@@ -881,7 +1279,9 @@ impl Out<'_> {
             if Some(t) == self.tc.1 {
                 let s = std::mem::take(buf);
                 self.call = None;
-                if let Some(c) = parse_call(&s) {
+                if self.lfm {
+                    self.calls.extend(parse_lfm_calls(&s));
+                } else if let Some(c) = parse_call(&s) {
                     self.calls.push(c);
                 }
                 ipc::send(&Json::obj().set("type", "tool_prep").set("id", self.id).set("state", "end"));
@@ -889,7 +1289,12 @@ impl Out<'_> {
             }
             buf.push_str(&self.dec.push(self.tok, t));
             if self.last_flush.elapsed().as_millis() >= 50 {
-                let name = buf.find("<function=").and_then(|i| buf[i + 10..].find('>').map(|e| buf[i + 10..i + 10 + e].to_string()));
+                let name = if self.lfm {
+                    let b = buf.trim_start().trim_start_matches('[').trim_start();
+                    b.find('(').map(|e| b[..e].trim().to_string()).filter(|n| !n.is_empty())
+                } else {
+                    buf.find("<function=").and_then(|i| buf[i + 10..].find('>').map(|e| buf[i + 10..i + 10 + e].to_string()))
+                };
                 let mut from = self.call_sent.min(buf.len());
                 while !buf.is_char_boundary(from) {
                     from -= 1;
@@ -1018,6 +1423,236 @@ pub fn parse_messages(msg: &Json) -> Vec<ChatMessage> {
         }
     }
     vec![ChatMessage::new("user", msg.str_of("prompt").unwrap_or(""))]
+}
+
+fn json_arg(v: &Json) -> Option<String> {
+    match v {
+        Json::Null => None,
+        Json::Str(s) => Some(s.clone()),
+        Json::Bool(b) => Some(b.to_string()),
+        Json::Num(n) if n.fract() == 0.0 && n.abs() < 1e15 => Some(format!("{}", *n as i64)),
+        other => Some(other.to_string()),
+    }
+}
+
+fn json_calls(j: &Json, out: &mut Vec<tokenizer::ToolCall>) {
+    match j {
+        Json::Arr(items) => items.iter().for_each(|i| json_calls(i, out)),
+        Json::Obj(_) => {
+            let f = j.get("function").filter(|f| matches!(f, Json::Obj(_))).unwrap_or(j);
+            let Some(name) = f.str_of("name") else { return };
+            let mut args = Vec::new();
+            let a = f.get("arguments").or_else(|| f.get("parameters")).or_else(|| f.get("args"));
+            let parsed = match a {
+                Some(Json::Str(s)) => crate::json::parse(s).ok(),
+                Some(other) => Some(other.clone()),
+                None => None,
+            };
+            if let Some(Json::Obj(kv)) = parsed {
+                for (k, v) in kv {
+                    if let Some(s) = json_arg(&v) {
+                        args.push((k, s));
+                    }
+                }
+            }
+            out.push(tokenizer::ToolCall { name: name.to_string(), args });
+        }
+        _ => {}
+    }
+}
+
+struct Py<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl Py<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.i).copied()
+    }
+    fn ws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            self.i += 1;
+        }
+    }
+    fn ident(&mut self) -> String {
+        let s = self.i;
+        while matches!(self.peek(), Some(c) if c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'-') {
+            self.i += 1;
+        }
+        String::from_utf8_lossy(&self.b[s..self.i]).into_owned()
+    }
+    fn string(&mut self) -> Option<String> {
+        let q = self.peek()?;
+        let triple = self.b.get(self.i..self.i + 3) == Some(&[q, q, q][..]);
+        self.i += if triple { 3 } else { 1 };
+        let mut out: Vec<u8> = Vec::new();
+        loop {
+            let c = self.peek()?;
+            if c == q && (!triple || self.b.get(self.i..self.i + 3) == Some(&[q, q, q][..])) {
+                self.i += if triple { 3 } else { 1 };
+                return Some(String::from_utf8_lossy(&out).into_owned());
+            }
+            if c == b'\\' {
+                self.i += 1;
+                let e = self.peek()?;
+                self.i += 1;
+                match e {
+                    b'n' => out.push(b'\n'),
+                    b't' => out.push(b'\t'),
+                    b'r' => out.push(b'\r'),
+                    b'0' => out.push(0),
+                    b'\\' | b'\'' | b'"' => out.push(e),
+                    b'\n' => {}
+                    b'u' | b'x' => {
+                        let n = if e == b'u' { 4 } else { 2 };
+                        let hex = self.b.get(self.i..self.i + n).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u32::from_str_radix(h, 16).ok());
+                        match hex.and_then(char::from_u32) {
+                            Some(ch) => {
+                                self.i += n;
+                                let mut buf = [0u8; 4];
+                                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                            }
+                            None => out.extend_from_slice(&[b'\\', e]),
+                        }
+                    }
+                    other => out.extend_from_slice(&[b'\\', other]),
+                }
+                continue;
+            }
+            out.push(c);
+            self.i += 1;
+        }
+    }
+    fn bracket(&mut self) -> Option<String> {
+        let s = self.i;
+        let mut depth = 0i32;
+        while let Some(c) = self.peek() {
+            match c {
+                b'\'' | b'"' => {
+                    self.string()?;
+                    continue;
+                }
+                b'[' | b'{' | b'(' => depth += 1,
+                b']' | b'}' | b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        self.i += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            self.i += 1;
+        }
+        let raw = String::from_utf8_lossy(&self.b[s..self.i]).into_owned();
+        let fixed = raw.replace('\'', "\"").replace("True", "true").replace("False", "false").replace("None", "null");
+        Some(crate::json::parse(&fixed).map(|j| j.to_string()).unwrap_or(raw))
+    }
+    fn value(&mut self) -> Option<Option<String>> {
+        let c = self.peek()?;
+        if c == b'\'' || c == b'"' {
+            return self.string().map(Some);
+        }
+        if matches!(c, b'r' | b'R' | b'f' | b'F' | b'b' | b'B') && matches!(self.b.get(self.i + 1), Some(b'\'' | b'"')) {
+            self.i += 1;
+            return self.string().map(Some);
+        }
+        if c == b'[' || c == b'{' {
+            return self.bracket().map(Some);
+        }
+        let s = self.i;
+        while matches!(self.peek(), Some(c) if !matches!(c, b',' | b')' | b']')) {
+            self.i += 1;
+        }
+        let w = String::from_utf8_lossy(&self.b[s..self.i]).trim().to_string();
+        Some(match w.as_str() {
+            "None" | "null" => None,
+            "True" | "true" => Some("true".into()),
+            "False" | "false" => Some("false".into()),
+            _ => Some(w),
+        })
+    }
+}
+
+pub fn parse_lfm_calls(s: &str) -> Vec<tokenizer::ToolCall> {
+    let t = s.trim();
+    let mut out = Vec::new();
+    let body = t.trim_start_matches('[').trim_start();
+    if body.starts_with('{') {
+        if let Ok(j) = crate::json::parse(t) {
+            json_calls(&j, &mut out);
+            return out;
+        }
+    }
+    let mut p = Py { b: t.as_bytes(), i: 0 };
+    p.ws();
+    if p.peek() == Some(b'[') {
+        p.i += 1;
+    }
+    loop {
+        p.ws();
+        match p.peek() {
+            None | Some(b']') => break,
+            Some(b',') => {
+                p.i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let name = p.ident();
+        p.ws();
+        if name.is_empty() || p.peek() != Some(b'(') {
+            break;
+        }
+        p.i += 1;
+        let mut args: Vec<(String, String)> = Vec::new();
+        let mut pos = 0usize;
+        let mut closed = false;
+        loop {
+            p.ws();
+            match p.peek() {
+                None => break,
+                Some(b')') => {
+                    p.i += 1;
+                    closed = true;
+                    break;
+                }
+                Some(b',') => {
+                    p.i += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            let save = p.i;
+            let key = p.ident();
+            p.ws();
+            let key = if !key.is_empty() && p.peek() == Some(b'=') {
+                p.i += 1;
+                p.ws();
+                key
+            } else {
+                p.i = save;
+                let k = tools::positional(&name, pos).unwrap_or("value").to_string();
+                pos += 1;
+                k
+            };
+            let before = p.i;
+            match p.value() {
+                Some(Some(v)) => args.push((key, v)),
+                Some(None) => {}
+                None => break,
+            }
+            if p.i == before {
+                p.i += 1;
+            }
+        }
+        out.push(tokenizer::ToolCall { name, args });
+        if !closed {
+            break;
+        }
+    }
+    out
 }
 
 pub fn parse_call(s: &str) -> Option<tokenizer::ToolCall> {

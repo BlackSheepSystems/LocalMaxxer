@@ -1,5 +1,6 @@
-import { h, icon } from './dom.js';
+import { h, icon, fitRow } from './dom.js';
 import { select } from './select.js';
+import { voiceControl } from './voices.js';
 
 export type ScheduleKind = 'once' | 'interval' | 'daily' | 'monthly' | 'loop' | 'cron';
 
@@ -16,6 +17,12 @@ export interface Schedule {
   maxRuns?: number;
 }
 
+export const VIDEO_FORMATS: { id: string; ratio: string; ic: string; tip: string; note: string }[] = [
+  { id: 'tiktok', ratio: '9:16', ic: 'tall', tip: 'Vertical, 1080×1920', note: 'vertical 1080x1920 for TikTok, Shorts and Reels' },
+  { id: 'youtube', ratio: '16:9', ic: 'wide', tip: 'Wide, 1920×1080', note: 'horizontal 1920x1080 for YouTube and presentations' },
+  { id: 'square', ratio: '1:1', ic: 'square', tip: 'Square, 1080×1080', note: 'square 1080x1080 for feeds' },
+];
+
 export interface Job {
   id: string;
   name: string;
@@ -23,6 +30,12 @@ export interface Job {
   folder?: string;
   thinking: boolean;
   perm: 'bypass' | 'ask';
+  kind?: 'agent' | 'video' | 'image';
+  size?: string;
+  vfmt?: string;
+  vlen?: string;
+  vsound?: string;
+  voice?: string;
   enabled: boolean;
   schedule: Schedule;
   created: number;
@@ -228,6 +241,9 @@ export interface JobPageDeps {
   runs(job: Job): JobRun[];
   running(job: Job): boolean;
   busy(): boolean;
+  sizes: { id: string; label: string; w: number; h: number }[];
+  imageReady(): boolean;
+  openMedia(kind: 'videos' | 'images'): void;
 }
 
 function localInput(t: number): string {
@@ -267,7 +283,13 @@ export function jobPage(job: Job, deps: JobPageDeps, rerender: () => void): HTML
     save();
     rerender();
   });
-  const prompt = h('textarea', { class: 'jb-prompt', rows: 5, placeholder: 'For example: Research today’s NVIDIA stock price and the main news moving it, then write me a short market brief with the price, the change since yesterday and three bullet points.', spellcheck: 'false' }) as HTMLTextAreaElement;
+  const kind = job.kind ?? 'agent';
+  const HINTS = {
+    agent: 'For example: Research today’s NVIDIA stock price and the main news moving it, then write me a short market brief with the price, the change since yesterday and three bullet points.',
+    video: 'For example: Make a 20 second video with a fun science fact, big text and a little animation.',
+    image: 'For example: A cozy cabin in a snowy forest at dusk, warm light in the windows, painted style.',
+  };
+  const prompt = h('textarea', { class: 'jb-prompt', rows: 5, placeholder: HINTS[kind], spellcheck: 'false' }) as HTMLTextAreaElement;
   prompt.value = job.prompt;
   prompt.addEventListener('change', () => {
     job.prompt = prompt.value;
@@ -400,14 +422,49 @@ export function jobPage(job: Job, deps: JobPageDeps, rerender: () => void): HTML
       ),
     ),
     h('section', { class: 'card jb-card' },
-      h('div', { class: 'jb-card-title' }, 'What should the AI do?'),
-      prompt,
-      h('div', { class: 'jb-opts' },
-        h('button', { class: 'ctl-icon jb-opt', type: 'button', 'data-tip': job.folder ? `Folder: ${folderName}` : 'Choose a folder', onclick: async () => { const p = await deps.pickFolder(); if (p) { job.folder = p; save(); rerender(); } } }, icon('folder', 15)),
-        h('span', { class: 'jb-opt-text' }, folderName ?? 'No folder yet'),
-        h('button', { class: `ctl-icon jb-opt ${job.thinking ? 'on' : ''}`, type: 'button', 'data-tip': job.thinking ? 'Thinking on' : 'Thinking off', onclick: () => { job.thinking = !job.thinking; save(); rerender(); } }, icon('brain', 15)),
-        h('button', { class: `ctl-icon jb-opt ${job.perm === 'ask' ? 'on' : ''}`, type: 'button', 'data-tip': job.perm === 'bypass' ? 'Bypass permissions · click to ask first' : 'Ask permissions · click to bypass', onclick: () => { job.perm = job.perm === 'bypass' ? 'ask' : 'bypass'; save(); rerender(); } }, icon(job.perm === 'bypass' ? 'unlock' : 'shield', 15)),
+      h('div', { class: 'jb-seg jb-kind' },
+        ...([['agent', 'agent', 'Agent'], ['video', 'film', 'Video'], ['image', 'image', 'Image']] as const).map(([k, ic, label]) =>
+          h('button', { class: `jb-seg-btn ${kind === k ? 'on' : ''}`, type: 'button', onclick: () => { if (kind === k) return; job.kind = k; save(); rerender(); } }, icon(ic, 14), label),
+        ),
       ),
+      h('div', { class: 'jb-card-title' }, kind === 'image' ? 'What picture should it make?' : kind === 'video' ? 'What video should it make?' : 'What should the AI do?'),
+      prompt,
+      kind === 'image'
+        ? h('div', { class: 'jb-opts' },
+            ...deps.sizes.map((sz) => h('button', { class: `jb-size ${(job.size ?? deps.sizes[0].id) === sz.id ? 'on' : ''}`, type: 'button', title: `${sz.w}×${sz.h}`, onclick: () => { job.size = sz.id; save(); rerender(); } }, sz.label)),
+            deps.imageReady() ? h('button', { class: 'jb-size jb-folder', type: 'button', title: 'Open the folder where job pictures are saved', onclick: () => deps.openMedia('images') }, icon('folder', 14), 'Images folder') : h('span', { class: 'jb-opt-text' }, 'Download the image model in the Image tab first'),
+          )
+        : kind === 'video'
+          ? (() => {
+              const lens = ['5', '10', '15', '30', '60'];
+              const len = job.vlen ?? '5';
+              const custom = !lens.includes(len);
+              const loud = (job.vsound ?? 'on') !== 'off';
+              const setLen = (v: string) => { job.vlen = v; save(); rerender(); };
+              const voice = voiceControl({ cls: 'jb-size', value: () => job.voice ?? 'off', pick: (v) => { job.voice = v; save(); }, disabled: () => false });
+              const row = h('div', { class: 'jb-opts jb-video' },
+                ...VIDEO_FORMATS.map((f) => h('button', { class: `jb-size jb-shape vid-pick ${(job.vfmt ?? 'tiktok') === f.id ? 'on' : ''}`, type: 'button', title: f.tip, onclick: () => { job.vfmt = f.id; save(); rerender(); } }, icon(f.ic, 14), f.ratio)),
+                h('span', { class: 'vid-row-sep' }),
+                select([...lens.map((l) => ({ value: l, label: `${l} s` })), { value: 'custom', label: custom ? 'Custom' : 'Custom…', sub: 'Type any length up to 5 minutes' }], custom ? 'custom' : len, (v) => setLen(v === 'custom' ? (custom ? len : '20') : v), { cls: 'jb-size', title: 'Video length' }),
+                custom
+                  ? h('label', { class: 'vid-secs-wrap', title: 'Video length in seconds (1 to 300)' },
+                      h('input', { class: 'vid-secs', type: 'number', min: '1', max: '300', step: '1', value: len, onchange: (e: Event) => { const n = Math.round(Number((e.target as HTMLInputElement).value)); setLen(String(Math.min(300, Math.max(1, Number.isFinite(n) ? n : 20)))); } }),
+                      h('span', null, 's'))
+                  : null,
+                h('button', { class: `jb-size jb-shape ${loud ? 'on' : ''}`, type: 'button', title: loud ? 'Music and sound effects are on' : 'Music and sound effects are off', onclick: () => { job.vsound = loud ? 'off' : 'on'; save(); rerender(); } }, icon(loud ? 'sound' : 'mute', 14), h('span', { class: 'vid-word' }, loud ? 'Sound' : 'Muted')),
+                voice.el,
+                h('button', { class: `ctl-icon jb-opt ${job.thinking ? 'on' : ''}`, type: 'button', 'data-tip': job.thinking ? 'Thinking on' : 'Thinking off', onclick: () => { job.thinking = !job.thinking; save(); rerender(); } }, icon('brain', 15)),
+                h('button', { class: 'jb-size jb-folder', type: 'button', title: 'Open the folder where job videos are saved', onclick: () => deps.openMedia('videos') }, icon('folder', 14), h('span', { class: 'vid-tail' }, 'Videos folder')),
+              );
+              fitRow(row, voice.el);
+              return row;
+            })()
+          : h('div', { class: 'jb-opts' },
+              h('button', { class: 'ctl-icon jb-opt', type: 'button', 'data-tip': job.folder ? `Folder: ${folderName}` : 'Choose a folder', onclick: async () => { const p = await deps.pickFolder(); if (p) { job.folder = p; save(); rerender(); } } }, icon('folder', 15)),
+              h('span', { class: 'jb-opt-text' }, folderName ?? 'No folder yet'),
+              h('button', { class: `ctl-icon jb-opt ${job.thinking ? 'on' : ''}`, type: 'button', 'data-tip': job.thinking ? 'Thinking on' : 'Thinking off', onclick: () => { job.thinking = !job.thinking; save(); rerender(); } }, icon('brain', 15)),
+              h('button', { class: `ctl-icon jb-opt ${job.perm === 'ask' ? 'on' : ''}`, type: 'button', 'data-tip': job.perm === 'bypass' ? 'Bypass permissions · click to ask first' : 'Ask permissions · click to bypass', onclick: () => { job.perm = job.perm === 'bypass' ? 'ask' : 'bypass'; save(); rerender(); } }, icon(job.perm === 'bypass' ? 'unlock' : 'shield', 15)),
+            ),
     ),
     h('section', { class: 'card jb-card' },
       h('div', { class: 'jb-card-title' }, 'When'),

@@ -40,7 +40,6 @@ pub struct Drafter {
     pub v: HashMap<String, u64>,
     pred: usize,
     succ: usize,
-    pub vocab: usize,
     pub s: HashMap<&'static str, Buf>,
     pub ring_k: Vec<u64>,
     pub ring_v: Vec<u64>,
@@ -64,7 +63,7 @@ fn num(j: &Json, k: &str) -> Option<f64> {
 }
 
 impl Drafter {
-    pub fn load(g: &mut Gpu, dir: &Path, vocab: usize, dv: usize) -> Result<Drafter, String> {
+    pub fn load(g: &mut Gpu, dir: &Path, dv: usize) -> Result<Drafter, String> {
         let cfg_txt = std::fs::read_to_string(dir.join("config.json")).map_err(|e| format!("drafter config: {e}"))?;
         let cj = json::parse(&cfg_txt)?;
         let dj = cj.get("turbo_config").or_else(|| cj.get("dflash_config")).ok_or("drafter config has no turbo_config")?;
@@ -195,7 +194,7 @@ impl Drafter {
         }
         let host = g.host_buffer(((8 * h + MAX_ROWS * hd) * 4) as u64)?;
         let rb = g.readback_buffer(((8 * dv + 8 * cfg.rank) * 4) as u64)?;
-        Ok(Drafter { map, cfg, w, v, pred, succ, vocab, s, ring_k, ring_v, host, rb, dv, mask_emb, sel, conv })
+        Ok(Drafter { map, cfg, w, v, pred, succ, s, ring_k, ring_v, host, rb, dv, mask_emb, sel, conv })
     }
 
     pub fn rope_rows(&self, pos0: usize, n: usize) -> Vec<f32> {

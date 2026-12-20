@@ -1,0 +1,91 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 q;
+    F32 k;
+    F32 v;
+    F32 o;
+    uint nq;
+    uint nk;
+    uint qs;
+    uint kvs;
+    uint os;
+    uint kvdiv;
+    uint causal;
+    uint qpos;
+    float scale;
+} p;
+
+shared float ks[32 * 128];
+shared float vs[32 * 128];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint lane = tid & 3u;
+    uint qi = gl_WorkGroupID.x * 64u + (tid >> 2);
+    uint h = gl_WorkGroupID.y;
+    uint kh = h / p.kvdiv;
+    bool live = qi < p.nq;
+    float qv[32];
+    float acc[32];
+    uint qb = qi * p.qs + h * 128u + lane * 32u;
+    for (uint d = 0u; d < 32u; d++) {
+        qv[d] = live ? p.q.v[qb + d] * p.scale : 0.0;
+        acc[d] = 0.0;
+    }
+    float m = -1.0e30;
+    float l = 0.0;
+    uint qlim = p.causal != 0u ? p.qpos + qi : 0xFFFFFFFFu;
+    uint kend = p.nk;
+    if (p.causal != 0u) {
+        uint last = min(gl_WorkGroupID.x * 64u + 63u, p.nq - 1u);
+        kend = min(p.nk, p.qpos + last + 1u);
+    }
+    for (uint kb = 0u; kb < kend; kb += 32u) {
+        for (uint e = tid; e < 4096u; e += 256u) {
+            uint r = e >> 7;
+            uint d = e & 127u;
+            uint kk = kb + r;
+            bool ok = kk < p.nk;
+            uint src = kk * p.kvs + kh * 128u + d;
+            ks[e] = ok ? p.k.v[src] : 0.0;
+            vs[e] = ok ? p.v.v[src] : 0.0;
+        }
+        barrier();
+        float sj[32];
+        float mx = m;
+        for (uint j = 0u; j < 32u; j++) {
+            float part = 0.0;
+            uint off = j * 128u + lane * 32u;
+            for (uint d = 0u; d < 32u; d++) part += qv[d] * ks[off + d];
+            part += subgroupShuffleXor(part, 1u);
+            part += subgroupShuffleXor(part, 2u);
+            uint kk = kb + j;
+            bool ok = kk < p.nk && kk <= qlim;
+            sj[j] = ok ? part : -1.0e30;
+            mx = max(mx, sj[j]);
+        }
+        float corr = exp(m - mx);
+        l *= corr;
+        for (uint d = 0u; d < 32u; d++) acc[d] *= corr;
+        for (uint j = 0u; j < 32u; j++) {
+            float pj = sj[j] <= -1.0e29 ? 0.0 : exp(sj[j] - mx);
+            l += pj;
+            uint off = j * 128u + lane * 32u;
+            for (uint d = 0u; d < 32u; d++) acc[d] += pj * vs[off + d];
+        }
+        m = mx;
+        barrier();
+    }
+    if (live) {
+        float inv = l > 0.0 ? 1.0 / l : 0.0;
+        uint ob = qi * p.os + h * 128u + lane * 32u;
+        for (uint d = 0u; d < 32u; d++) p.o.v[ob + d] = acc[d] * inv;
+    }
+}

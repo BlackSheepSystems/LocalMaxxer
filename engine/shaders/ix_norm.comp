@@ -1,0 +1,106 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer F32 { float v[]; };
+
+layout(push_constant) uniform P {
+    F32 x;
+    F32 y;
+    F32 w;
+    F32 s;
+    uint rows;
+    uint dim;
+    uint xs;
+    uint ys;
+    uint mode;
+    uint act;
+    uint hasw;
+    uint hass;
+    float eps;
+} p;
+
+shared float r0[64];
+shared float r1[64];
+
+float reduce_sum(float a, uint tid) {
+    r0[tid] = a;
+    barrier();
+    for (uint st = 32u; st > 0u; st >>= 1) {
+        if (tid < st) r0[tid] += r0[tid + st];
+        barrier();
+    }
+    float v = r0[0];
+    barrier();
+    return v;
+}
+
+float reduce_max(float a, uint tid) {
+    r1[tid] = a;
+    barrier();
+    for (uint st = 32u; st > 0u; st >>= 1) {
+        if (tid < st) r1[tid] = max(r1[tid], r1[tid + st]);
+        barrier();
+    }
+    float v = r1[0];
+    barrier();
+    return v;
+}
+
+float silu(float v) { return v / (1.0 + exp(-v)); }
+
+void main() {
+    uint row = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    if (row >= p.rows) return;
+    uint tid = gl_LocalInvocationID.x;
+    uint xb = row * p.xs;
+    uint yb = row * p.ys;
+    float n = float(p.dim);
+    if (p.mode == 5u) {
+        float m = -3.0e38;
+        for (uint i = tid; i < p.dim; i += 64u) m = max(m, p.x.v[xb + i] * p.eps);
+        m = reduce_max(m, tid);
+        float s = 0.0;
+        for (uint i = tid; i < p.dim; i += 64u) s += exp(p.x.v[xb + i] * p.eps - m);
+        s = reduce_sum(s, tid);
+        float inv = 1.0 / s;
+        for (uint i = tid; i < p.dim; i += 64u) p.y.v[yb + i] = exp(p.x.v[xb + i] * p.eps - m) * inv;
+        return;
+    }
+    if (p.mode == 2u) {
+        float a = 0.0;
+        for (uint i = tid; i < p.dim; i += 64u) a += p.x.v[xb + i];
+        float mean = reduce_sum(a, tid) / n;
+        float b = 0.0;
+        for (uint i = tid; i < p.dim; i += 64u) {
+            float d = p.x.v[xb + i] - mean;
+            b += d * d;
+        }
+        float inv = inversesqrt(reduce_sum(b, tid) / n + p.eps);
+        for (uint i = tid; i < p.dim; i += 64u) {
+            float v = (p.x.v[xb + i] - mean) * inv;
+            if (p.hass != 0u) v *= 1.0 + p.s.v[i];
+            if (p.act != 0u) v = silu(v);
+            p.y.v[yb + i] = v;
+        }
+        return;
+    }
+    float b = 0.0;
+    for (uint i = tid; i < p.dim; i += 64u) {
+        float v = p.x.v[xb + i];
+        b += v * v;
+    }
+    float sq = reduce_sum(b, tid);
+    if (p.mode == 3u) {
+        if (tid == 0u) p.y.v[row] = sqrt(n) / max(sqrt(sq), 1.0e-12);
+        return;
+    }
+    float inv = p.mode == 4u ? sqrt(n) / max(sqrt(sq), 1.0e-12) : inversesqrt(sq / n + p.eps);
+    for (uint i = tid; i < p.dim; i += 64u) {
+        float v = p.x.v[xb + i] * inv;
+        if (p.hasw != 0u) v *= p.mode == 1u ? p.w.v[i] + 1.0 : p.w.v[i];
+        if (p.act != 0u) v = silu(v);
+        p.y.v[yb + i] = v;
+    }
+}

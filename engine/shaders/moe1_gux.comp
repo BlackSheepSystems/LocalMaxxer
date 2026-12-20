@@ -1,0 +1,111 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 256) in;
+
+#include "tile.glsl"
+#include "xreg.glsl"
+
+layout(push_constant) uniform P {
+    U32 tab;
+    F32 x;
+    F32 hh;
+    U32 cnt;
+    uint cols;
+    uint rows;
+    uint dyn;
+    U32 grid;
+    uint kind;
+    F32 eb;
+    uint oai;
+    uint lne;
+} p;
+
+const uint R = 2u;
+const uint G = 4u;
+const uint XMAX = 3072u;
+
+shared vec4 xs[(XMAX / 32u) * 9u];
+shared float red[256u * R * 2u];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint e = gl_WorkGroupID.y;
+    if (p.dyn != 0u && e >= p.cnt.v[0]) return;
+    uint tb = e * 8u;
+    U32 gw = U32(uvec2(p.tab.v[tb], p.tab.v[tb + 1u]));
+    U32 uw = U32(uvec2(p.tab.v[tb + 2u], p.tab.v[tb + 3u]));
+    uint nsub = p.cols / 32u;
+    for (uint i = tid; i < p.cols / 4u; i += 256u) {
+        uint f = 4u * i;
+        xs[(f >> 5) * 9u + ((f & 31u) >> 2)] = vec4(p.x.v[f], p.x.v[f + 1u], p.x.v[f + 2u], p.x.v[f + 3u]);
+    }
+    barrier();
+    bool sub = gl_SubgroupSize <= 64u;
+    uint upg = sub ? 64u / gl_SubgroupSize : 64u;
+    uint unit = sub ? gl_SubgroupID : tid;
+    uint grp = unit / upg;
+    uint lane = sub ? (unit % upg) * gl_SubgroupSize + gl_SubgroupInvocationID : (tid & 63u);
+    uint r0 = gl_WorkGroupID.x * (G * R) + grp * R;
+    float ag[R];
+    float au[R];
+    [[unroll]] for (uint r = 0u; r < R; r++) {
+        ag[r] = 0.0;
+        au[r] = 0.0;
+    }
+    for (uint j = lane; j < nsub; j += 64u) {
+        float xr[32];
+        [[unroll]] for (uint k = 0u; k < 8u; k++) {
+            vec4 v = xs[j * 9u + k];
+            xr[4u * k] = v.x;
+            xr[4u * k + 1u] = v.y;
+            xr[4u * k + 2u] = v.z;
+            xr[4u * k + 3u] = v.w;
+        }
+        [[unroll]] for (uint r = 0u; r < R; r++) {
+            uint row = r0 + r;
+            if (row < p.rows) {
+                ag[r] += xsub_r(p.kind, gw, p.grid, row, p.cols, j, xr);
+                au[r] += xsub_r(p.kind, uw, p.grid, row, p.cols, j, xr);
+            }
+        }
+    }
+    [[unroll]] for (uint r = 0u; r < R; r++) {
+        float tg = ag[r];
+        float tu = au[r];
+        if (sub) {
+            tg = subgroupAdd(tg);
+            tu = subgroupAdd(tu);
+        }
+        if (!sub || gl_SubgroupInvocationID == 0u) {
+            red[(unit * R + r) * 2u] = tg;
+            red[(unit * R + r) * 2u + 1u] = tu;
+        }
+    }
+    barrier();
+    if (lane < R) {
+        uint row = r0 + lane;
+        if (row < p.rows) {
+            float g = 0.0;
+            float u = 0.0;
+            for (uint i = 0u; i < upg; i++) {
+                uint q = ((grp * upg + i) * R + lane) * 2u;
+                g += red[q];
+                u += red[q + 1u];
+            }
+            if (p.oai == 2u) {
+                p.hh.v[e * p.rows + row] = gelu_t(g) * u;
+            } else if (p.oai != 0u) {
+                uint bb = (p.lne + p.tab.v[tb + 6u]) * (2u * p.rows + p.cols);
+                p.hh.v[e * p.rows + row] = oai_act(g + p.eb.v[bb + row], u + p.eb.v[bb + p.rows + row]);
+            } else {
+                p.hh.v[e * p.rows + row] = g / (1.0 + exp(-g)) * u;
+            }
+        }
+    }
+}

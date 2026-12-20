@@ -27,10 +27,10 @@ pub const PRE_O200K: Pre = Pre { marks: true, digits: 3, o200k: true };
 
 pub struct Tokenizer {
     pub style: ChatStyle,
+    pub lfm_tools: bool,
     pub pre: Pre,
     pub bos: Option<u32>,
     pieces: Vec<Vec<u8>>,
-    special: Vec<bool>,
     ranks: HashMap<Vec<u8>, u32>,
     specials_by_text: HashMap<String, u32>,
     pub eos: u32,
@@ -65,7 +65,6 @@ impl Tokenizer {
         let tokens = g.get("tokenizer.ggml.tokens").and_then(|v| v.as_arr()).ok_or("vocabulary missing")?;
         let types = g.get("tokenizer.ggml.token_type").and_then(|v| v.as_arr());
         let mut pieces = Vec::with_capacity(tokens.len());
-        let mut special = Vec::with_capacity(tokens.len());
         let mut ranks = HashMap::with_capacity(tokens.len());
         let mut specials_by_text = HashMap::new();
         let mut byte_ids = vec![u32::MAX; 256];
@@ -81,15 +80,12 @@ impl Tokenizer {
                     }
                     None => pieces.push(s.as_bytes().to_vec()),
                 }
-                special.push(false);
             } else if ty == TYPE_NORMAL {
                 ranks.entry(s.as_bytes().to_vec()).or_insert(id as u32);
                 pieces.push(s.replace('\u{2581}', " ").into_bytes());
-                special.push(false);
             } else {
                 specials_by_text.insert(s.to_string(), id as u32);
                 pieces.push(s.as_bytes().to_vec());
-                special.push(true);
             }
         }
         let mut merges = HashMap::new();
@@ -105,7 +101,7 @@ impl Tokenizer {
         }
         let eos = g.u64("tokenizer.ggml.eos_token_id").ok_or("eos token id missing")? as u32;
         let bos = g.u64("tokenizer.ggml.bos_token_id").map(|v| v as u32);
-        Ok(Tokenizer { style: ChatStyle::Gemma, pre: PRE_QWEN, bos, pieces, special, ranks, specials_by_text, eos, cache: Mutex::new(HashMap::new()), merges: Some(merges), byte_ids })
+        Ok(Tokenizer { style: ChatStyle::Gemma, lfm_tools: false, pre: PRE_QWEN, bos, pieces, ranks, specials_by_text, eos, cache: Mutex::new(HashMap::new()), merges: Some(merges), byte_ids })
     }
 
     fn encode_spm_chunk(&self, chunk: &str, out: &mut Vec<u32>) {
@@ -175,7 +171,6 @@ impl Tokenizer {
         }
 
         let mut pieces = Vec::with_capacity(tokens.len());
-        let mut special = Vec::with_capacity(tokens.len());
         let mut ranks = HashMap::with_capacity(tokens.len());
         let mut specials_by_text = HashMap::new();
         for (id, t) in tokens.iter().enumerate() {
@@ -194,11 +189,9 @@ impl Tokenizer {
                 }
                 ranks.entry(bytes.clone()).or_insert(id as u32);
                 pieces.push(bytes);
-                special.push(false);
             } else {
                 specials_by_text.insert(s.to_string(), id as u32);
                 pieces.push(s.as_bytes().to_vec());
-                special.push(true);
             }
         }
         let eos = g.u64("tokenizer.ggml.eos_token_id").ok_or("eos token id missing")? as u32;
@@ -206,7 +199,8 @@ impl Tokenizer {
         let style = if tpl.contains("<|channel|>") { ChatStyle::Harmony } else if tpl.contains("[gMASK]") { ChatStyle::Glm } else if tpl.contains("Reasoning effort") || tpl.is_empty() { ChatStyle::Qwen4 } else if tpl.contains("enable_thinking") { ChatStyle::QwenHybrid } else if tpl.contains("<think>") && !tpl.contains("reasoning_content") { ChatStyle::ThinkPlain } else { ChatStyle::QwenPlain };
         let head: String = tpl.chars().take(400).collect();
         let bos = if head.contains("bos_token") { g.u64("tokenizer.ggml.bos_token_id").map(|v| v as u32) } else { None };
-        Ok(Tokenizer { style, pre, bos, pieces, special, ranks, specials_by_text, eos, cache: Mutex::new(HashMap::new()), merges: None, byte_ids: Vec::new() })
+        let lfm_tools = tpl.contains("<|tool_call_start|>") && specials_by_text.contains_key("<|tool_call_start|>") && specials_by_text.contains_key("<|tool_call_end|>");
+        Ok(Tokenizer { style, lfm_tools, pre, bos, pieces, ranks, specials_by_text, eos, cache: Mutex::new(HashMap::new()), merges: None, byte_ids: Vec::new() })
     }
 
     pub fn vocab_size(&self) -> usize {
@@ -215,10 +209,6 @@ impl Tokenizer {
 
     pub fn special(&self, text: &str) -> Option<u32> {
         self.specials_by_text.get(text).copied()
-    }
-
-    pub fn is_special(&self, id: u32) -> bool {
-        self.special.get(id as usize).copied().unwrap_or(false)
     }
 
     pub fn encode(&self, text: &str) -> Vec<u32> {
@@ -359,10 +349,6 @@ fn is_s(c: char) -> bool {
 fn is_nl(c: char) -> bool {
     c == '\r' || c == '\n'
 }
-pub fn pretokenize(text: &str) -> Vec<&str> {
-    pretokenize_with(text, PRE_QWEN)
-}
-
 pub fn pretokenize_with(text: &str, pre: Pre) -> Vec<&str> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let n = chars.len();
@@ -614,13 +600,14 @@ pub fn chat_prompt(tok: &Tokenizer, messages: &[ChatMessage], effort: Effort) ->
     chat_prompt_with(tok, messages, effort, None)
 }
 
-pub const TOOL_FORMAT: &str = "<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call>";
-
 pub fn chat_prompt_with(tok: &Tokenizer, messages: &[ChatMessage], effort: Effort, tools: Option<&str>) -> Result<Vec<u32>, String> {
     chat_prompt_full(tok, messages, effort, tools, true)
 }
 
 pub fn supports_tools(tok: &Tokenizer) -> bool {
+    if tok.lfm_tools {
+        return true;
+    }
     !matches!(tok.style, ChatStyle::Harmony | ChatStyle::Glm | ChatStyle::Gemma) && tok.special("<tool_call>").is_some() && tok.special("</tool_call>").is_some()
 }
 
@@ -743,7 +730,106 @@ fn harmony_prompt(tok: &Tokenizer, messages: &[ChatMessage], effort: Effort, add
     Ok(ids)
 }
 
+fn py_str(v: &str) -> String {
+    let mut s = String::with_capacity(v.len() + 2);
+    s.push('\'');
+    for c in v.chars() {
+        match c {
+            '\\' => s.push_str("\\\\"),
+            '\'' => s.push_str("\\'"),
+            '\n' => s.push_str("\\n"),
+            '\r' => s.push_str("\\r"),
+            '\t' => s.push_str("\\t"),
+            c => s.push(c),
+        }
+    }
+    s.push('\'');
+    s
+}
+
+fn lfm_tool_list(tools: &str) -> String {
+    let items: Vec<&str> = tools
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| l.strip_prefix("{\"type\": \"function\", \"function\": ").and_then(|r| r.strip_suffix('}')).unwrap_or(l))
+        .collect();
+    format!("List of tools: [{}]", items.join(", "))
+}
+
+pub fn lfm_call_text(calls: &[ToolCall]) -> String {
+    let parts: Vec<String> = calls.iter().map(|c| format!("{}({})", c.name, c.args.iter().map(|(k, v)| format!("{k}={}", py_str(v))).collect::<Vec<_>>().join(", "))).collect();
+    format!("[{}]", parts.join(", "))
+}
+
+fn lfm_prompt(tok: &Tokenizer, messages: &[ChatMessage], effort: Effort, tools: Option<&str>, add_gen: bool) -> Result<Vec<u32>, String> {
+    let sp = |t: &str| tok.special(t).ok_or(format!("vocabulary has no {t}"));
+    let (start, end) = (sp("<|im_start|>")?, sp("<|im_end|>")?);
+    let think = (tok.special("<think>"), tok.special("</think>"));
+    let mut ids: Vec<u32> = tok.bos.into_iter().collect();
+    let mut skip = None;
+    if let Some(t) = tools {
+        let list = lfm_tool_list(t);
+        let head = match messages.iter().position(|m| m.role == "system" || m.role == "developer") {
+            Some(i) => {
+                skip = Some(i);
+                let s = messages[i].content.trim();
+                if s.is_empty() { list } else { format!("{s}\n{list}") }
+            }
+            None => list,
+        };
+        ids.push(start);
+        ids.extend(tok.encode(&format!("system\n{head}")));
+        ids.push(end);
+        ids.extend(tok.encode("\n"));
+    }
+    let last_user = messages.iter().rposition(|m| m.role == "user");
+    for (i, m) in messages.iter().enumerate() {
+        if Some(i) == skip {
+            continue;
+        }
+        let role = if m.role == "developer" { "system" } else { m.role.as_str() };
+        match role {
+            "system" | "user" | "tool" => {
+                ids.push(start);
+                ids.extend(tok.encode(&format!("{role}\n{}", m.content)));
+                ids.push(end);
+                ids.extend(tok.encode("\n"));
+            }
+            "assistant" => {
+                ids.push(start);
+                ids.extend(tok.encode("assistant\n"));
+                if let (Some(a), Some(b)) = think {
+                    if last_user.map(|u| i > u).unwrap_or(true) && !m.reasoning.trim().is_empty() {
+                        ids.push(a);
+                        ids.extend(tok.encode(m.reasoning.trim()));
+                        ids.push(b);
+                    }
+                }
+                ids.extend(tok.encode(m.content.trim()));
+                if !m.tool_calls.is_empty() {
+                    ids.push(sp("<|tool_call_start|>")?);
+                    ids.extend(tok.encode(&lfm_call_text(&m.tool_calls)));
+                    ids.push(sp("<|tool_call_end|>")?);
+                }
+                ids.push(end);
+                ids.extend(tok.encode("\n"));
+            }
+            other => return Err(format!("unsupported role '{other}'")),
+        }
+    }
+    let _ = effort;
+    if add_gen {
+        ids.push(start);
+        ids.extend(tok.encode("assistant\n"));
+    }
+    Ok(ids)
+}
+
 pub fn chat_prompt_full(tok: &Tokenizer, messages: &[ChatMessage], effort: Effort, tools: Option<&str>, add_gen: bool) -> Result<Vec<u32>, String> {
+    if tok.lfm_tools {
+        return lfm_prompt(tok, messages, effort, tools, add_gen);
+    }
     if tok.style == ChatStyle::Harmony {
         return harmony_prompt(tok, messages, effort, add_gen);
     }

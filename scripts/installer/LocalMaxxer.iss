@@ -71,8 +71,8 @@ Name: "{autoprograms}\LocalMaxxer"; Filename: "{app}\LocalMaxxer.exe"; IconFilen
 Name: "{autodesktop}\LocalMaxxer"; Filename: "{app}\LocalMaxxer.exe"; IconFilename: "{app}\resources\app\assets\icon.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\LocalMaxxer.exe"; Description: "Launch LocalMaxxer"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\LocalMaxxer.exe"; Flags: nowait; Check: IsUpdate
+Filename: "{win}\explorer.exe"; Parameters: """{app}\LocalMaxxer.exe"""; Description: "Launch LocalMaxxer"; Flags: nowait postinstall skipifsilent
+Filename: "{win}\explorer.exe"; Parameters: """{app}\LocalMaxxer.exe"""; Flags: nowait; Check: IsUpdate
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\resources"

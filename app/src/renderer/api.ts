@@ -34,7 +34,7 @@ export interface LmxBridge {
   download(action: 'start' | 'pause' | 'remove', model: string, variant: string): Promise<boolean>;
   chooseModelsDir(): Promise<{ dir: string; error: string | null } | null>;
   reveal(model: string, variant: string): Promise<boolean>;
-  setTheme(theme: string): Promise<boolean>;
+  setTheme(colors: { bar: string; symbols: string; back: string }): Promise<boolean>;
   copy(text: string): Promise<boolean>;
   agentSettings(patch?: Partial<AgentSettings>): Promise<AgentSettings | null>;
   chooseWorkspace(): Promise<string | null>;
@@ -61,6 +61,18 @@ export interface LmxBridge {
   updateInstall(): Promise<string | null>;
   readFiles(paths: string[]): Promise<Attachment[]>;
   filePath(f: File): string;
+  mediaUrl(p: string): Promise<string | null>;
+  videosDir(): Promise<string | null>;
+  existing(list: string[]): Promise<string[]>;
+  openMediaDir(kind: 'videos' | 'images'): Promise<boolean>;
+  pcPermission(): Promise<{ platform: string; accessibility: boolean; microphone: string; wayland: boolean } | null>;
+  pcPermissionAsk(kind: 'accessibility' | 'microphone' | 'input'): Promise<boolean>;
+  pcVoice(cfg: { whisper: string; lang: string; mic: string; gen: { model: string; variant?: string; context: number; turbo?: boolean; think_limit?: number } }): Promise<boolean>;
+  videoPrefs(p: { fmt?: string; len?: string; sound?: string; voice?: string }): Promise<boolean>;
+  imagesDir(): Promise<string | null>;
+  copyImage(p: string): Promise<boolean>;
+  videoWorkspace(id: string): Promise<string | null>;
+  deleteVideo(req: { files: string[]; folder?: string }): Promise<number>;
   blobPut(id: string, data: string): Promise<boolean>;
   blobGet(id: string): Promise<string | null>;
   blobDrop(ids: string[]): Promise<boolean>;
@@ -190,7 +202,6 @@ export interface ModelRec {
   tools?: boolean;
   maker: string;
   released: string;
-  license: string;
   context: string;
   blurb: string;
   aa_index: number | null;

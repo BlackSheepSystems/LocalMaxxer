@@ -6,15 +6,18 @@
 
 <p align="center">
   <b>Qwen 4 runs at 70 tok/s output and 240 tok/s prompt prefill on an 8 GB GPU, and faster on bigger ones.</b><br>
-  Big-model AI on the PC you already own. Private, offline and free.
+  Private, encrypted chats (optional), and 100% offline.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/engine-Rust-B7410E?logo=rust" alt="Rust engine">
+  <img src="https://img.shields.io/badge/engine-Rust-ff6a14?logo=rust" alt="Rust engine">
   <img src="https://img.shields.io/badge/output-70%20tok%2Fs-ff6a14" alt="70 tokens per second output on a used $150 GPU">
   <img src="https://img.shields.io/badge/prefill-240%20tok%2Fs-ff6a14" alt="240 tokens per second prompt prefill on a used $150 GPU">
+  <img src="https://img.shields.io/badge/model-Qwen%204%2035B--A3B-ff6a14" alt="Model: Qwen 4 35B-A3B">
+  <br>
+  <a href="https://localmaxxer.org"><img src="https://img.shields.io/badge/site-LocalMaxxer.org-black?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiPgogIDxyZWN0IHg9IjIiIHk9IjIiIHdpZHRoPSI2MCIgaGVpZ2h0PSI2MCIgcng9IjE0IiBmaWxsPSIjRUU2QTFGIi8%2BCiAgPHBhdGggZD0iTTEyLjUgMTdIMTguNVY0MUgyNy41VjQ3SDEyLjVaIiBmaWxsPSIjMTQxNDEzIi8%2BCiAgPHBhdGggZD0iTTMwLjUgNDdWMTdIMzYuNUw0MSAyOUw0NS41IDE3SDUxLjVWNDdINDZWMjkuNUw0MyAzOEgzOUwzNiAyOS41VjQ3WiIgZmlsbD0iIzE0MTQxMyIvPgo8L3N2Zz4%3D" alt="LocalMaxxer website"></a>
   <a href="https://x.com/LocalMaxxer"><img src="https://img.shields.io/badge/follow-%40LocalMaxxer-black?logo=x" alt="Follow @LocalMaxxer on X"></a>
-  <img src="https://img.shields.io/badge/Qwen%204-35B-615CED" alt="Qwen 4 35B">
+  <a href="https://www.youtube.com/@LocalMaxxer"><img src="https://img.shields.io/badge/YouTube-%40LocalMaxxer-black?logo=youtube&logoColor=white" alt="LocalMaxxer on YouTube"></a>
 </p>
 
 <p align="center">

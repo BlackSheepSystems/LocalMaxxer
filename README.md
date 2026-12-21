@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Qwen 4 runs at 70 tok/s output and 240 tok/s prompt prefill on an 8 GB GPU, and faster on bigger ones.</b><br>
-  Private, 1M context length.
+  Private, encrypted chats (optional), and 100% offline.
 </p>
 
 <p align="center">
@@ -10,10 +10,6 @@
   <img src="https://img.shields.io/badge/output-70%20tok%2Fs-ff6a14" alt="70 tokens per second output on a used $150 GPU">
   <img src="https://img.shields.io/badge/prefill-240%20tok%2Fs-ff6a14" alt="240 tokens per second prompt prefill on a used $150 GPU">
   <img src="https://img.shields.io/badge/model-Qwen%204%2035B--A3B-ff6a14" alt="Model: Qwen 4 35B-A3B">
-  <br>
-  <a href="https://localmaxxer.org"><img src="https://img.shields.io/badge/site-LocalMaxxer.org-black?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiPgogIDxyZWN0IHg9IjIiIHk9IjIiIHdpZHRoPSI2MCIgaGVpZ2h0PSI2MCIgcng9IjE0IiBmaWxsPSIjRUU2QTFGIi8%2BCiAgPHBhdGggZD0iTTEyLjUgMTdIMTguNVY0MUgyNy41VjQ3SDEyLjVaIiBmaWxsPSIjMTQxNDEzIi8%2BCiAgPHBhdGggZD0iTTMwLjUgNDdWMTdIMzYuNUw0MSAyOUw0NS41IDE3SDUxLjVWNDdINDZWMjkuNUw0MyAzOEgzOUwzNiAyOS41VjQ3WiIgZmlsbD0iIzE0MTQxMyIvPgo8L3N2Zz4%3D" alt="LocalMaxxer website"></a>
-  <a href="https://x.com/LocalMaxxer"><img src="https://img.shields.io/badge/follow-%40LocalMaxxer-black?logo=x" alt="Follow @LocalMaxxer on X"></a>
-  <a href="https://www.youtube.com/@LocalMaxxer"><img src="https://img.shields.io/badge/YouTube-%40LocalMaxxer-black?logo=youtube&logoColor=white" alt="LocalMaxxer on YouTube"></a>
 </p>
 
 <p align="center">
@@ -605,8 +601,14 @@ curl -fsSL https://raw.githubusercontent.com/LocalMaxxer/LocalMaxxer/main/instal
   <b><a href="https://www.youtube.com/watch?v=gl0fQsKpvXM">▶ Watch the video (1:09)</a></b>
 </p>
 
-## <img src="assets/icons/x.svg" height="24" alt=""> Follow LocalMaxxer On X
+## LocalMaxxer On Social Media
 
-New models, new speed records, and what's coming next: **[x.com/LocalMaxxer](https://x.com/LocalMaxxer)**
+<p align="center">
+  <a href="https://localmaxxer.org"><img src="assets/social/website.svg" width="270" alt="Website: LocalMaxxer.org"></a>
+  <a href="https://x.com/LocalMaxxer"><img src="assets/social/x.svg" width="270" alt="Follow @LocalMaxxer on X"></a>
+  <a href="https://www.youtube.com/@LocalMaxxer"><img src="assets/social/youtube.svg" width="270" alt="LocalMaxxer on YouTube"></a>
+</p>
+
+New models, new speed records, and what's coming next.
 
 To get in touch with the developer about feature suggestions or any questions, DM [@LocalMaxxer](https://x.com/LocalMaxxer) on X directly. DM's are open.

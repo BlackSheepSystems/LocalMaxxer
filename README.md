@@ -1,12 +1,8 @@
-<p align="center">
-  <img src="assets/hero.png" width="100%" alt="LocalMaxxer: Qwen 4 on your 8 GB GPU, with chat and code, PC Maxxer computer use, video generation and image generation">
-</p>
-
 <h1 align="center">LocalMaxxer: Run Qwen 4 On An 8 GB GPU At 70 tok/s</h1>
 
 <p align="center">
   <b>Qwen 4 runs at 70 tok/s output and 240 tok/s prompt prefill on an 8 GB GPU, and faster on bigger ones.</b><br>
-  Private, encrypted chats (optional), and 100% offline.
+  Private, 1M context length.
 </p>
 
 <p align="center">

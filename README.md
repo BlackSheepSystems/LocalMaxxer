@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/hero.png" width="100%" alt="LocalMaxxer: Qwen 4 on your 8 GB GPU, with chat and code, PC Maxxer computer use, video generation and image generation">
+</p>
+
 <h1 align="center">LocalMaxxer: Run Qwen 4 On An 8 GB GPU At 70 tok/s</h1>
 
 <p align="center">
@@ -13,7 +17,11 @@
 </p>
 
 <p align="center">
-  <img src="assets/screens/home.png" width="100%" alt="LocalMaxxer, ready for a new chat">
+  <img src="assets/screens/demo.gif" width="100%" alt="LocalMaxxer writing a pet shop website with Qwen 4 at 59 tok/s">
+</p>
+
+<p align="center">
+  <b>Running on a used $100 AMD GPU - optimized for low-end hardware</b>
 </p>
 
 ## Install

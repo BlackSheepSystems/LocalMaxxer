@@ -80,12 +80,6 @@
 <tr><td><b>RTX 5090</b></td><td>32 GB</td><td>1,792 GB/s</td><td>560</td><td>400</td><td>1,920</td></tr>
 </table>
 
-## Chat & Agent | Video Gen | Image Gen | PC Maxxer (Computer Use)
-
-<p align="center"><img src="assets/capabilities.png" width="100%" alt="What LocalMaxxer does on an 8 GB GPU: chat and agent at 70 tok/s, video generation written as code with narration, music and sound, image generation with Qwen-Image-2.1, and computer use with PC Maxxer"></p>
-
-<p align="center"><img src="assets/features.svg" width="100%" alt="Everything in LocalMaxxer: Qwen 4 at 70 tok/s, 240 tok/s prefill, runs on an 8 GB NVIDIA or AMD GPU, agent tools for files and the web, AES-256 privacy, and scheduled jobs"></p>
-
 ## PC Maxxer: Qwen 4 Uses Your Computer
 
 <p align="center"><img src="assets/pc-maxxer.png" width="100%" alt="PC Maxxer: you ask out loud, and Qwen 4 opens Notepad and writes an article about making pizza dough at home while a small floating logo shows it's working"></p>

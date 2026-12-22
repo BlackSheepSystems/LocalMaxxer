@@ -14,14 +14,14 @@
   <img src="https://img.shields.io/badge/output-70%20tok%2Fs-ff6a14" alt="70 tokens per second output on a used $150 GPU">
   <img src="https://img.shields.io/badge/prefill-240%20tok%2Fs-ff6a14" alt="240 tokens per second prompt prefill on a used $150 GPU">
   <img src="https://img.shields.io/badge/model-Qwen%204%2035B--A3B-ff6a14" alt="Model: Qwen 4 35B-A3B">
+  <br>
+  <a href="https://x.com/LocalMaxxer"><img src="assets/social/badge-x.svg" alt="Follow @LocalMaxxer on X"></a>
+  <a href="https://www.youtube.com/@LocalMaxxer"><img src="assets/social/badge-youtube.svg" alt="LocalMaxxer on YouTube"></a>
+  <a href="https://localmaxxer.org"><img src="assets/social/badge-site.svg" alt="LocalMaxxer website"></a>
 </p>
 
 <p align="center">
-  <img src="assets/screens/demo.gif" width="100%" alt="LocalMaxxer writing a pet shop website with Qwen 4 at 59 tok/s">
-</p>
-
-<p align="center">
-  <b>Running on a used $100 AMD GPU - optimized for low-end hardware</b>
+  <img src="assets/screens/home.png" width="100%" alt="LocalMaxxer, ready for a new chat">
 </p>
 
 ## Install

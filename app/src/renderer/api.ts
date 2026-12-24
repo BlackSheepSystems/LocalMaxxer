@@ -97,6 +97,8 @@ export interface DlState {
   speed: number;
   error: string | null;
   dir: string;
+  local?: boolean;
+  lastCopy?: boolean;
 }
 
 declare global {

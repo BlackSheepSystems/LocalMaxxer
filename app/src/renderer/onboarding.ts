@@ -1,6 +1,6 @@
 import { Bench, HwReport, ModelRec, Plan, request } from './api.js';
 import { clear, fmt, h, icon, logo, sleep } from './dom.js';
-import { downloadPanel, variantsOf } from './downloads.js';
+import { chooseFolder, downloadPanel, localReady, modelsFolder, variantsOf } from './downloads.js';
 import { setupPin } from './lock.js';
 import { IMAGE_VARIANTS, imageSize, startImageDownload } from './images.js';
 import { setThemePref, effectiveTheme } from './theme.js';
@@ -253,6 +253,9 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
       if (t.ram !== mine) continue;
       pick = t.picks.find(([id]) => id === saved) ?? t.picks[0] ?? null;
     }
+    // Prefer a model that is already here over a large download.
+    const here = localReady().filter((v) => plan!.models.some((m) => m.id === v.model));
+    if (here.length && variantsOf(pick?.[0] ?? '').find((x) => x.variant === pick?.[1])?.status !== 'done') pick = [here[0].model, here[0].variant];
     const list = h('div', { class: 'onb-tiers' });
     const vram = primaryGpu(hw)?.vram_gb ?? 0;
     let imgPick: string | null = null;
@@ -269,7 +272,17 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
       );
     };
     const render = () => {
-      list.replaceChildren(...tiers().map((t) => {
+      const local = here.length ? [h('div', { class: 'onb-tier' },
+        h('div', { class: 'onb-tier-head' }, 'Already on this PC'),
+        ...here.map((v) => {
+          const on = pick?.[0] === v.model && pick[1] === v.variant;
+          return h('button', { class: `onb-pick ${on ? 'on' : ''}`, type: 'button', onclick: () => { pick = [v.model, v.variant]; render(); } },
+            h('span', { class: 'onb-pick-main' }, h('span', { class: 'onb-pick-name' }, label(v.model, v.variant).name, h('span', { class: 'tier-ver' }, v.label)), h('span', { class: 'onb-pick-sub' }, `${fmt(v.total / 1e9, 1)} GB · no download needed`)),
+            on ? h('span', { class: 'om-check' }, icon('check', 15)) : null,
+          );
+        }),
+      )] : [];
+      list.replaceChildren(...local, ...tiers().map((t) => {
         return h('div', { class: `onb-tier ${t.ram === mine ? 'mine' : ''}` },
           h('div', { class: 'onb-tier-head' }, t.title, t.ram === mine ? h('span', { class: 'badge accent' }, 'This PC') : null),
           ...t.picks.filter(([, vid]) => vid).map(([id, vid]) => {
@@ -285,7 +298,7 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
                 render();
               },
             },
-              h('span', { class: 'onb-pick-main' }, h('span', { class: 'onb-pick-name' }, l.name, h('span', { class: 'tier-ver' }, l.ver)), h('span', { class: 'onb-pick-sub' }, ok ? `${fmt(l.gb, 1)} GB download` : `Won't fit this PC: needs ${needRam(id, vid)} GB of RAM`)),
+              h('span', { class: 'onb-pick-main' }, h('span', { class: 'onb-pick-name' }, l.name, h('span', { class: 'tier-ver' }, l.ver)), h('span', { class: 'onb-pick-sub' }, ok ? `${fmt(l.gb, 1)} GB${variantsOf(id).find((x) => x.variant === vid)?.status === 'done' ? ' · downloaded' : ' download'}` : `Won't fit this PC: needs ${needRam(id, vid)} GB of RAM`)),
               on ? h('span', { class: 'om-check' }, icon('check', 15)) : null,
             );
           }),
@@ -293,10 +306,29 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
         );
       }));
     };
+    const folderNote = h('div', { class: 'tier-sub' }, modelsFolder());
+    const folderBtn = h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: async () => {
+      folderBtn.disabled = true;
+      const before = modelsFolder();
+      try {
+        const err = await chooseFolder();
+        if (err) folderNote.textContent = err;
+        else if (folderBtn.isConnected && modelsFolder() !== before) show('models');
+      } catch {
+        folderNote.textContent = 'That folder could not be used. Try another one.';
+      } finally {
+        folderBtn.disabled = false;
+      }
+    } }, icon('folder', 14), 'Choose folder');
+    const folderRow = h('div', { class: 'card tier-row' },
+      h('div', { class: 'tier-main' }, h('div', { class: 'tier-name' }, h('span', null, 'Model folder'), h('span', { class: 'tier-ver' }, 'Already have models? Choose the folder they are in.')), folderNote),
+      folderBtn,
+    );
     render();
-    requestAnimationFrame(() => list.querySelector('.onb-tier.mine')?.scrollIntoView({ block: 'center' }));
+    if (!here.length) requestAnimationFrame(() => list.querySelector('.onb-tier.mine')?.scrollIntoView({ block: 'center' }));
     body.append(
       h('div', { class: 'panel-head' }, h('h2', null, 'Choose a model'), h('p', { class: 'sub' }, `We picked the best fit for ${fmt(ram)} GB of RAM. You can add or switch models any time in Settings.`)),
+      folderRow,
       list,
       h('div', { class: 'actions' },
         h('button', { class: 'btn btn-ghost', onclick: () => show('theme') }, 'Back'),

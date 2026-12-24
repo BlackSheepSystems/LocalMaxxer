@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { scanLocal } from './local';
 
 export interface FileSpec {
   path: string;
@@ -21,6 +22,7 @@ export interface VariantSpec {
   revision: string;
   dir: string;
   files: FileSpec[];
+  local?: boolean;
 }
 
 export const VARIANTS: VariantSpec[] = [
@@ -136,6 +138,10 @@ export interface DlState {
   speed: number;
   error: string | null;
   dir: string;
+  /** Found on this PC, not downloaded by LocalMaxxer. */
+  local?: boolean;
+  /** A local file with no other copy on this PC, so deleting it really frees the space. */
+  lastCopy?: boolean;
 }
 
 interface Manifest {
@@ -168,6 +174,8 @@ export class Downloads extends EventEmitter {
   private jobSeq = 0;
 
   private extra: VariantSpec[] | null = null;
+  private locals: VariantSpec[] = [];
+  private localScan: Promise<void> | null = null;
 
   constructor(private root: () => string, private catalogFile: () => string = () => '') {
     super();
@@ -192,8 +200,35 @@ export class Downloads extends EventEmitter {
     }
   }
 
-  all(): VariantSpec[] {
+  private downloadable(): VariantSpec[] {
     return [...VARIANTS, ...this.extras().filter((e) => !VARIANTS.some((x) => x.model === e.model && x.id === e.id))];
+  }
+
+  all(): VariantSpec[] {
+    return [...this.downloadable(), ...this.locals];
+  }
+
+  private findLocal(): Promise<void> {
+    let changed = false;
+    this.localScan ??= scanLocal(this.root(), this.downloadable().map((v) => this.dirOf(v)), (s) => console.log(`[local models] ${s}`))
+      .then((found) => {
+        for (const v of this.locals) if (!found.some((x) => key(x) === key(v))) this.states.delete(key(v));
+        const before = this.locals.map(key).sort().join();
+        this.locals = found;
+        changed = found.map(key).sort().join() !== before;
+      })
+      .catch((e) => console.log(`[local models] ${e instanceof Error ? e.message : String(e)}`))
+      .finally(() => {
+        this.localScan = null;
+        if (changed) this.emit('locals');
+      });
+    return this.localScan;
+  }
+
+  /** The version to load: the one asked for if it is ready, otherwise any ready one. */
+  pickReady(model: string, variant: string | undefined): string | undefined {
+    const ready = this.all().filter((v) => v.model === model && v.id !== 'turbo' && this.states.get(key(v))?.status === 'done');
+    return ready.some((v) => v.id === variant) ? variant : ready[0]?.id ?? variant;
   }
 
   register(v: VariantSpec): void {
@@ -261,6 +296,13 @@ export class Downloads extends EventEmitter {
   async scan(v: VariantSpec): Promise<DlState> {
     const live = this.states.get(key(v));
     if (live && (live.status === 'downloading' || live.status === 'checking' || live.status === 'verifying')) return live;
+    if (v.local) {
+      let ok = true;
+      for (const f of v.files) if ((await size(path.join(this.dirOf(v), f.path))) !== f.bytes) ok = false;
+      const s: DlState = { ...this.base(v), done: ok ? total(v) : 0, status: ok ? 'done' : 'missing', local: true, lastCopy: ok && (await this.isLastCopy(v)) };
+      this.states.set(key(v), s);
+      return s;
+    }
     const m = await this.readManifest(v);
     let done = 0;
     let complete = true;
@@ -281,7 +323,7 @@ export class Downloads extends EventEmitter {
 
   async repair(model: string): Promise<string[]> {
     const bad: string[] = [];
-    for (const v of this.all().filter((x) => x.model === model)) {
+    for (const v of this.downloadable().filter((x) => x.model === model)) {
       for (const f of v.files) {
         const p = path.join(this.dirOf(v), path.basename(f.path));
         if ((await size(p)) <= 0) continue;
@@ -299,6 +341,7 @@ export class Downloads extends EventEmitter {
   }
 
   async list(): Promise<DlState[]> {
+    await this.findLocal();
     const out: DlState[] = [];
     for (const v of this.all()) out.push(await this.scan(v));
     return out;
@@ -324,9 +367,24 @@ export class Downloads extends EventEmitter {
     for (const abort of this.aborts.values()) abort();
   }
 
+  private async isLastCopy(v: VariantSpec): Promise<boolean> {
+    for (const f of v.files) {
+      const st = await fsp.stat(path.join(this.dirOf(v), f.path)).catch(() => null);
+      if (st?.nlink !== 1) return false;
+    }
+    return true;
+  }
+
+  /** Files that are still in use by the user or another app are never deleted from here. */
+  async canRemove(model: string, variant: string): Promise<boolean> {
+    const v = this.find(model, variant);
+    return !!v && (!v.local || (await this.isLastCopy(v)));
+  }
+
   async remove(model: string, variant: string): Promise<void> {
     const v = this.find(model, variant);
     if (!v) return;
+    if (!(await this.canRemove(model, variant))) return;
     this.pause(model, variant);
     let failed = false;
     for (const f of v.files) {
@@ -348,7 +406,8 @@ export class Downloads extends EventEmitter {
     }
     this.states.delete(key(v));
     const s = await this.scan(v);
-    if (!failed && !VARIANTS.includes(v)) {
+    if (v.local) this.locals = this.locals.filter((x) => x !== v);
+    if (!failed && !v.local && !VARIANTS.includes(v)) {
       this.unregister(model, variant);
       s.status = 'missing';
       this.emit('removed', { model, variant });
@@ -362,7 +421,7 @@ export class Downloads extends EventEmitter {
 
   async start(model: string, variant: string): Promise<void> {
     const v = this.find(model, variant);
-    if (!v) return;
+    if (!v || v.local) return;
     const k = key(v);
     const cur = this.states.get(k);
     if (cur && (cur.status === 'downloading' || cur.status === 'checking' || cur.status === 'verifying')) return;

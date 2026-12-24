@@ -3,7 +3,7 @@ import { tiers as sharedTiers, myTier, withBits, needRam } from './tiers.js';
 import { FileRef, drop as dropFiles, fileChip, forModel, fromDataUrl, ingest, missing as filesMissing, prefetch } from './files.js';
 import { Step, ToolHandlers, agentHistory, fileOf, patchToolGroup, patchToolRow, summary as stepSummary, toolGroup, toolRow } from './agent.js';
 import { clear, fmt, h, icon, logo, pcMark, fitRow } from './dom.js';
-import { chooseFolder, downloadPanel, modelsFolder, variantsOf, watch } from './downloads.js';
+import { chooseFolder, downloadPanel, localReady, modelsFolder, variantsOf, watch } from './downloads.js';
 import { VIDEO_VOICES, voiceControl, voiceReady, voiceSettings } from './voices.js';
 import { copyButton, renderMarkdown } from './markdown.js';
 import { primaryGpu } from './onboarding.js';
@@ -1613,6 +1613,19 @@ export function runMain(root: HTMLElement, ctx: MainCtx, onRescan: () => void): 
         imageRow(t.image),
       ));
     };
+    const localRows = (): HTMLElement[] => {
+      const rows = localReady().flatMap((v) => {
+        const m = ctx.plan.models.find((x) => x.id === v.model);
+        return m ? [h('div', { class: `card tier-row ${model()?.id === m.id && variantOf(m.id) === v.variant ? 'on' : ''}` },
+          h('div', { class: 'tier-main' },
+            h('div', { class: 'tier-name' }, h('span', null, m.name), h('span', { class: 'tier-ver' }, v.label)),
+            h('div', { class: 'tier-sub' }, `${fmt(v.total / 1e9, 1)} GB · ${v.lastCopy ? 'the only copy on this PC' : 'no download needed'}`),
+          ),
+          rowActions(m, v.variant, true),
+        )] : [];
+      });
+      return rows.length ? [h('div', { class: 'tier' }, h('div', { class: 'm-group tier-head' }, 'Already on this PC'), ...rows)] : [];
+    };
     const imageRow = (v: string): HTMLElement => {
       const info = IMAGE_VARIANTS[v];
       const row = h('div', { class: 'card tier-row' });
@@ -1711,6 +1724,7 @@ export function runMain(root: HTMLElement, ctx: MainCtx, onRescan: () => void): 
         ),
       ),
       sec('models', 'layers', 'Models',
+        ...localRows(),
         ...tiers(),
       ),
       sec('voice', 'mic', 'Voice',
@@ -1894,6 +1908,10 @@ export function runMain(root: HTMLElement, ctx: MainCtx, onRescan: () => void): 
       const ib = (ic: string, title: string, fn: () => void, cls = '') => h('button', { class: `icon-btn sm2 ${cls}`, type: 'button', title, 'aria-label': title, onclick: fn }, icon(ic, 15));
       const pct = s.total > 0 ? Math.min(100, (100 * s.done) / s.total) : 0;
       const bar = () => h('div', { class: 'mini-bar', title: s.error ?? `${fmt(pct)}%` }, h('div', { class: 'mini-fill', style: { width: `${pct.toFixed(1)}%` } }));
+      if (s.status === 'missing' && s.local) {
+        el.replaceChildren(h('span', { class: 'set-muted' }, 'Removed'));
+        return;
+      }
       if (s.status === 'missing') {
         el.replaceChildren(h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => act('start') }, icon('download', 14), 'Download'));
         return;
@@ -1916,7 +1934,7 @@ export function runMain(root: HTMLElement, ctx: MainCtx, onRescan: () => void): 
         sel ? h('span', { class: 'badge accent' }, 'In chat') : h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { pickThis(); renderModels(); } }, 'Use in chat'),
                 h('button', { class: `switch ${on ? 'on' : ''}`, role: 'switch', 'aria-checked': String(on), type: 'button', disabled: loading || !!active, title: on ? 'Turn off and free the memory' : 'Turn on now', onclick: () => { if (on) unloadModel(); else { pickThis(); loadModel(m.id); } } }, h('span', { class: 'knob' })),
         ib('folder', `Show in folder · ${s.dir}`, () => void window.lmx.reveal(s.model, s.variant)),
-        ib('trash', armed ? 'Click again to delete these files' : 'Delete files', () => {
+        s.local && !s.lastCopy ? '' : ib('trash', armed ? 'Click again to delete these files' : 'Delete files', () => {
           if (!armed) {
             armed = true;
             window.clearTimeout(timer);
@@ -3004,6 +3022,7 @@ export function runMain(root: HTMLElement, ctx: MainCtx, onRescan: () => void): 
       imageMode = !!m.image;
       loadedId = m.loaded ? (m.model as string) : null;
       loadedCtx = m.context ?? 0;
+      if (loadedId && typeof m.variant === 'string') loadedVariant = m.variant;
       loading = false;
       if (loadedId) downloaded.add(loadedId);
       if (was !== loadedId) {

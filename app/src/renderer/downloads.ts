@@ -42,6 +42,11 @@ export function variantsOf(model: string): DlState[] {
   return items.filter((x) => x.model === model && x.variant !== 'turbo');
 }
 
+/** Ready models that were already on this PC. */
+export function localReady(): DlState[] {
+  return items.filter((x) => x.local && x.status === 'done');
+}
+
 export function turboOf(model: string): DlState | null {
   return items.find((x) => x.model === model && x.variant === 'turbo') ?? null;
 }

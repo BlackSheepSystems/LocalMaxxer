@@ -9,6 +9,7 @@ import { AgentBrowser, SearchEngine } from './agentBrowser';
 import { DocResult, readDoc, writeDoc } from './docs';
 import { Downloads, VariantSpec } from './downloads';
 import { GgufProbe, headerFile, hubSearch, probeGguf, quantVariants, repoListing } from './hub';
+import { ModelGate } from './modelGate';
 import { EngineProcess } from './engine';
 import { PcOverlay } from './pcOverlay';
 import { Vault, runPendingWipe, scheduleWipe, validPin } from './vault';
@@ -59,12 +60,13 @@ protocol.registerSchemesAsPrivileged([
 
 let win: BrowserWindow | null = null;
 let engine: EngineProcess | null = null;
+const gate = new ModelGate((m) => engine?.send(m) ?? false, (model, variant) => downloads.pickReady(model, variant));
 let engineStatus: { running: boolean; error: string | null } = { running: false, error: null };
 const engineWait = new Map<string, { types: string[]; done: (m: Record<string, unknown>) => void }>();
 function engineRequest(msg: Record<string, unknown>, types: string[], ms: number): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const id = String(msg.id);
-    if (!engine || !engine.send(msg)) return reject(new Error('The engine is not running.'));
+    if (!gate.send(msg)) return reject(new Error('The engine is not running.'));
     const timer = setTimeout(() => {
       engineWait.delete(id);
       reject(new Error('timed out'));
@@ -72,7 +74,7 @@ function engineRequest(msg: Record<string, unknown>, types: string[], ms: number
     engineWait.set(id, { types, done: (m) => { clearTimeout(timer); resolve(m); } });
   });
 }
-const pcOverlay = new PcOverlay(ORIGIN, (m) => engine?.send(m) ?? false, engineRequest, (m) => toUI(m));
+const pcOverlay = new PcOverlay(ORIGIN, (m) => gate.send(m), engineRequest, (m) => toUI(m));
 
 interface Settings {
   modelsDir?: string;
@@ -238,6 +240,7 @@ async function panic(): Promise<string[]> {
   vault.lock();
   engine?.stop();
   engine = null;
+  gate.reset();
   agentBrowser.close();
   for (const s of [session.defaultSession, session.fromPartition('persist:lmx-agent')]) {
     await Promise.allSettled([s.clearStorageData(), s.clearCache()]);
@@ -419,6 +422,7 @@ function speak(voice: string, lines: string[], files: string[]): Promise<Record<
 function startEngine(): void {
   engine = new EngineProcess(enginePath(), { LMX_MODELS: modelsDir(), ...(settings.maxSpeed ? { LMX_ALLCORES: '1' } : { LMX_NOPIPE: '1' }) });
   engine.on('message', (m) => {
+    if (m && typeof m === 'object') gate.note(m);
     if (m && typeof m === 'object') pcOverlay.engineMessage(m);
     if (m && typeof m.id === 'string' && ttsWait.has(m.id)) {
       const w = ttsWait.get(m.id);
@@ -472,6 +476,8 @@ function startEngine(): void {
   });
   engine.on('status', (s: { running: boolean; error: string | null }) => {
     engineStatus = s;
+    if (!s.running) gate.reset();
+    else gate.send({ type: 'hello' });
     if (!s.running && pcOverlay.running()) pcOverlay.close();
     toUI({ type: 'engine_status', ...s });
   });
@@ -603,13 +609,13 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
       if (type === 'generate') {
         const g = msg as { id?: unknown; agent?: { pc?: unknown } };
         if (g.agent?.pc === true && typeof g.id === 'string') {
-          const ok = engine?.send(msg) ?? false;
+          const ok = gate.send(msg);
           if (ok) pcOverlay.start(g.id);
           return ok;
         }
       }
       if (type === 'tool_answer') pcOverlay.answered((msg as { id?: unknown }).id);
-      return engine?.send(msg) ?? false;
+      return gate.send(msg);
     });
 
     ipcMain.handle('lmx:status', (e) => (fromOurUI(e.senderFrame?.url) ? engineStatus : null));
@@ -683,7 +689,8 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
       }
       else if (action === 'pause') downloads.pause(model, variant);
       else if (action === 'remove') {
-        engine?.send({ type: 'unload' });
+        if (!(await downloads.canRemove(model, variant))) return false;
+        gate.send({ type: 'unload' });
         await new Promise((r) => setTimeout(r, 1500));
         await downloads.remove(model, variant);
       } else return false;
@@ -721,6 +728,7 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
           saveSettings(settings);
           const old = engine;
           engine = null;
+          gate.reset();
           old?.removeAllListeners();
           old?.stop();
           setTimeout(startEngine, 900);
@@ -899,7 +907,7 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
         mic: typeof c.mic === 'string' ? c.mic.slice(0, 200) : 'default',
         gen: {
           model: g.model,
-          variant: typeof g.variant === 'string' ? g.variant.slice(0, 80) : undefined,
+          variant: downloads.pickReady(g.model, typeof g.variant === 'string' ? g.variant.slice(0, 80) : undefined),
           context: typeof g.context === 'number' && g.context > 0 ? Math.min(g.context, 1_048_576) : 32768,
           turbo: g.turbo === true,
           think_limit: typeof g.think_limit === 'number' ? g.think_limit : undefined,
@@ -943,12 +951,15 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
       saveSettings(settings);
       const old = engine;
       engine = null;
+      gate.reset();
       old?.removeAllListeners();
       old?.stop();
       setTimeout(startEngine, 900);
       return { dir: modelsDir(), error: null };
     });
 
+    // The page only offers models that the engine has reported, so ask it again when local files appear.
+    downloads.on('locals', () => gate.send({ type: 'hello' }));
     downloads.on('state', (s) => toUI({ type: 'download', ...s }));
 
     ipcMain.handle('lmx:setIcon', (e, dataUrl: unknown) => {
@@ -964,7 +975,7 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
     createWindow();
     void downloads.list().then((items) => {
       for (const it of items) {
-        if (it.variant === 'turbo' || it.status !== 'done' || !downloads.find(it.model, 'turbo')) continue;
+        if (it.variant === 'turbo' || it.local || it.status !== 'done' || !downloads.find(it.model, 'turbo')) continue;
         const t = items.find((x) => x.model === it.model && x.variant === 'turbo');
         if (!t || (t.status !== 'done' && t.status !== 'downloading')) void downloads.start(it.model, 'turbo');
       }

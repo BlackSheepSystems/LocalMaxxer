@@ -1,7 +1,8 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, powerSaveBlocker, protocol, session, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences } from 'electron';
 import { readAttachment } from './attach.js';
 import { UpdateInfo, checkUpdate, installUpdate } from './update.js';
 import * as crypto from 'node:crypto';
+import { networkInterfaces } from 'node:os';
 import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -10,6 +11,7 @@ import { DocResult, readDoc, writeDoc } from './docs';
 import { Downloads, VariantSpec } from './downloads';
 import { GgufProbe, headerFile, hubSearch, probeGguf, quantVariants, repoListing } from './hub';
 import { ModelGate } from './modelGate';
+import { ApiModel, ApiServer, isLocalAddress } from './apiServer';
 import { EngineProcess } from './engine';
 import { PcOverlay } from './pcOverlay';
 import { Vault, runPendingWipe, scheduleWipe, validPin } from './vault';
@@ -62,6 +64,7 @@ let win: BrowserWindow | null = null;
 let engine: EngineProcess | null = null;
 const gate = new ModelGate((m) => engine?.send(m) ?? false, (model, variant) => downloads.pickReady(model, variant));
 let engineStatus: { running: boolean; error: string | null } = { running: false, error: null };
+let engineTools = false;
 const engineWait = new Map<string, { types: string[]; done: (m: Record<string, unknown>) => void }>();
 function engineRequest(msg: Record<string, unknown>, types: string[], ms: number): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -82,6 +85,7 @@ interface Settings {
   agentSearch?: SearchEngine;
   agentWorkspace?: string;
   maxSpeed?: boolean;
+  server?: { on?: boolean; lan?: boolean; port?: number; context?: number; key?: string };
 }
 
 function settingsFile(): string {
@@ -114,6 +118,82 @@ function defaultModelsDir(): string {
 let settings: Settings = {};
 const modelsDir = (): string => settings.modelsDir ?? defaultModelsDir();
 const downloads = new Downloads(modelsDir, () => path.join(app.getPath('userData'), 'catalog.json'));
+
+let serverError: string | null = null;
+let serverAwake = -1;
+
+/** The access key, made on first use. Windows, macOS and most Linux desktops can encrypt it for this user account. */
+function serverKey(): string {
+  const kept = settings.server?.key ?? '';
+  try {
+    if (kept.startsWith('enc:')) return safeStorage.decryptString(Buffer.from(kept.slice(4), 'base64'));
+  } catch {
+  }
+  if (kept.startsWith('raw:')) return kept.slice(4);
+  const key = `lmx-${crypto.randomBytes(24).toString('base64url')}`;
+  const stored = safeStorage.isEncryptionAvailable() ? `enc:${safeStorage.encryptString(key).toString('base64')}` : `raw:${key}`;
+  settings = { ...settings, server: { ...settings.server, key: stored } };
+  saveSettings(settings);
+  return key;
+}
+
+function apiModels(): ApiModel[] {
+  const seen = new Set<string>();
+  return downloads.readyChat().map((v) => {
+    const plain = `${v.model}:${v.label}`;
+    const id = v.local && /^[\w.:-]+$/.test(plain) && !seen.has(plain.toLowerCase()) ? plain : `${v.model}:${v.id}`;
+    seen.add(id.toLowerCase());
+    return { id, model: v.model, variant: v.id };
+  });
+}
+
+const api = new ApiServer({
+  send: (m) => gate.send(m),
+  models: apiModels,
+  loaded: () => gate.current,
+  context: () => settings.server?.context ?? 32768,
+  key: serverKey,
+  switching: () => gate.switching,
+  chatBusy: () => gate.chatting,
+  imageBusy: () => gate.imaging,
+  engineTools: () => engineTools,
+  active: (on) => {
+    if (on && serverAwake < 0) serverAwake = powerSaveBlocker.start('prevent-app-suspension');
+    if (!on && serverAwake >= 0) {
+      powerSaveBlocker.stop(serverAwake);
+      serverAwake = -1;
+    }
+  },
+});
+
+function engineGone(): void {
+  gate.reset();
+  api.engineStopped();
+}
+
+async function applyServer(restart: boolean): Promise<void> {
+  if (!restart) return;
+  serverError = null;
+  api.stop();
+  if (!settings.server?.on) return;
+  const port = settings.server.port ?? 8484;
+  try {
+    await api.start(port, settings.server.lan === true);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    serverError = code === 'EADDRINUSE' ? `Port ${port} is already used by another program. Choose another one.` : code === 'EACCES' ? `This PC does not allow port ${port}. Choose another one.` : e instanceof Error ? e.message : String(e);
+  }
+}
+
+function serverState() {
+  const s = settings.server ?? {};
+  const port = s.port ?? 8484;
+  const lan = Object.entries(networkInterfaces())
+    .filter(([name]) => !/vethernet|wsl|virtualbox|vmware|docker/i.test(name))
+    .flatMap(([, list]) => (list ?? []).filter((a) => a.family === 'IPv4' && !a.internal && isLocalAddress(a.address) && !a.address.startsWith('169.254.')).map((a) => a.address));
+  const hosts = ['127.0.0.1', ...(s.lan ? lan : [])];
+  return { on: !!s.on, running: api.running, error: serverError, lan: !!s.lan, port, context: s.context ?? 32768, key: s.key ? serverKey() : '', urls: hosts.map((x) => `http://${x}:${port}/v1`) };
+}
 
 const MODEL_REPOS: Record<string, { repos?: string[]; query?: string }> = {
   'qwen4-35b-a3b': { repos: ['unsloth/Qwen4-35B-A3B-GGUF', 'ggml-org/Qwen4-35B-A3B-GGUF'] },
@@ -238,9 +318,10 @@ async function panic(): Promise<string[]> {
   if (wiping) return targets;
   wiping = true;
   vault.lock();
+  api.stop();
   engine?.stop();
   engine = null;
-  gate.reset();
+  engineGone();
   agentBrowser.close();
   for (const s of [session.defaultSession, session.fromPartition('persist:lmx-agent')]) {
     await Promise.allSettled([s.clearStorageData(), s.clearCache()]);
@@ -423,6 +504,8 @@ function startEngine(): void {
   engine = new EngineProcess(enginePath(), { LMX_MODELS: modelsDir(), ...(settings.maxSpeed ? { LMX_ALLCORES: '1' } : { LMX_NOPIPE: '1' }) });
   engine.on('message', (m) => {
     if (m && typeof m === 'object') gate.note(m);
+    if (m && m.type === 'hello') engineTools = m.api_tools === true;
+    if (m && typeof m === 'object' && api.onEngine(m)) return;
     if (m && typeof m === 'object') pcOverlay.engineMessage(m);
     if (m && typeof m.id === 'string' && ttsWait.has(m.id)) {
       const w = ttsWait.get(m.id);
@@ -476,7 +559,7 @@ function startEngine(): void {
   });
   engine.on('status', (s: { running: boolean; error: string | null }) => {
     engineStatus = s;
-    if (!s.running) gate.reset();
+    if (!s.running) engineGone();
     else gate.send({ type: 'hello' });
     if (!s.running && pcOverlay.running()) pcOverlay.close();
     toUI({ type: 'engine_status', ...s });
@@ -728,7 +811,7 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
           saveSettings(settings);
           const old = engine;
           engine = null;
-          gate.reset();
+          engineGone();
           old?.removeAllListeners();
           old?.stop();
           setTimeout(startEngine, 900);
@@ -841,6 +924,24 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
     });
 
     let awake = -1;
+    ipcMain.handle('lmx:server', async (e, patch: unknown) => {
+      if (!fromOurUI(e.senderFrame?.url)) return null;
+      if (patch && typeof patch === 'object') {
+        const p = patch as { on?: unknown; lan?: unknown; port?: unknown; context?: unknown; newKey?: unknown };
+        const s = { ...settings.server };
+        if (typeof p.on === 'boolean') s.on = p.on;
+        if (typeof p.lan === 'boolean') s.lan = p.lan;
+        if (typeof p.port === 'number' && Number.isInteger(p.port) && p.port >= 1024 && p.port <= 65535) s.port = p.port;
+        if (typeof p.context === 'number' && p.context >= 4096 && p.context <= 1 << 20) s.context = Math.floor(p.context);
+        if (p.newKey === true) s.key = undefined;
+        settings = { ...settings, server: s };
+        serverKey();
+        saveSettings(settings);
+        await applyServer(p.on !== undefined || p.lan !== undefined || p.port !== undefined || p.newKey === true);
+      }
+      return serverState();
+    });
+
     ipcMain.handle('lmx:keepAwake', (e, on: unknown) => {
       if (!fromOurUI(e.senderFrame?.url)) return false;
       if (on === true && awake < 0) awake = powerSaveBlocker.start('prevent-app-suspension');
@@ -951,7 +1052,7 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
       saveSettings(settings);
       const old = engine;
       engine = null;
-      gate.reset();
+      engineGone();
       old?.removeAllListeners();
       old?.stop();
       setTimeout(startEngine, 900);
@@ -974,6 +1075,7 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
     startEngine();
     createWindow();
     void downloads.list().then((items) => {
+      void applyServer(true);
       for (const it of items) {
         if (it.variant === 'turbo' || it.local || it.status !== 'done' || !downloads.find(it.model, 'turbo')) continue;
         const t = items.find((x) => x.model === it.model && x.variant === 'turbo');
@@ -1005,6 +1107,7 @@ ipcMain.handle('lmx:videoPrefs', (e, p: unknown) => {
   app.on('before-quit', () => {
     downloads.pauseAll();
     agentBrowser.close();
+    api.stop();
     engine?.stop();
   });
   app.on('will-quit', () => engine?.killNow());

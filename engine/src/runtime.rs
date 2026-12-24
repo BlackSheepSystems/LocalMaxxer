@@ -455,6 +455,8 @@ struct Turn {
     text: String,
     reasoning: String,
     calls: Vec<tokenizer::ToolCall>,
+    /// How many of `calls` the model wrote to the end.
+    whole: usize,
     n: usize,
     cancelled: bool,
     full: bool,
@@ -702,7 +704,9 @@ fn run_turn(engine: &Engine, id: &str, ids: &[u32], params: &GenParams, cancel: 
     drop(gpu_guard);
     engine.save_usage();
     out.flush();
+    let mut whole = out.calls.len();
     if let Some(buf) = out.call.take() {
+        whole += usize::from(!out.lfm && buf.contains("</function>"));
         if out.lfm {
             out.calls.extend(parse_lfm_calls(&buf));
         } else if let Some(c) = parse_call(&buf) {
@@ -710,7 +714,7 @@ fn run_turn(engine: &Engine, id: &str, ids: &[u32], params: &GenParams, cancel: 
         }
     }
     let n = out.n;
-    Ok(Turn { text: out.raw, reasoning: out.reasoning, calls: out.calls, n, cancelled, full: !cancelled && n >= max_tokens && max_tokens < params.max_tokens, prompt: ids.len(), reused, ttft_ms, secs: first.elapsed().as_secs_f64() })
+    Ok(Turn { text: out.raw, reasoning: out.reasoning, whole: whole.min(out.calls.len()), calls: out.calls, n, cancelled, full: !cancelled && n >= max_tokens && max_tokens < params.max_tokens, prompt: ids.len(), reused, ttft_ms, secs: first.elapsed().as_secs_f64() })
 }
 
 fn done_json(t: &Turn, total_n: usize, secs: f64, ttft: f64) -> Json {
@@ -752,17 +756,45 @@ pub fn prime(engine: &Engine, effort: Effort, video: bool) -> Result<bool, Strin
     Ok(true)
 }
 
-pub fn generate(engine: Arc<Engine>, id: String, messages: Vec<ChatMessage>, params: GenParams, cancel: Arc<AtomicBool>) {
+/// Answers once. With `api_tools` (one JSON function description per line) the model may ask for the caller's
+/// tools. Nothing is run here: the calls are only reported in an `api_calls` message, and the caller runs them.
+pub fn generate(engine: Arc<Engine>, id: String, messages: Vec<ChatMessage>, params: GenParams, cancel: Arc<AtomicBool>, api_tools: Option<String>) {
     let _perf = crate::os::perf_hold();
-    let ids = match tokenizer::chat_prompt(&engine.tok, &messages, params.effort) {
+    if api_tools.is_some() && !tokenizer::supports_tools(&engine.tok) {
+        ipc::send(&Json::obj().set("type", "error").set("id", &id).set("message", "This model cannot use tools."));
+        return;
+    }
+    // Agents resend the same instructions and tools every time, so keep that part of the prompt ready for reuse.
+    let base_len = match &api_tools {
+        Some(t) => {
+            let lead = messages.iter().take_while(|m| m.role == "system").count();
+            tokenizer::chat_prompt_full(&engine.tok, &messages[..lead], params.effort, Some(t), false).map(|v| v.len()).unwrap_or(0)
+        }
+        None => 0,
+    };
+    let ids = match tokenizer::chat_prompt_with(&engine.tok, &messages, params.effort, api_tools.as_deref()) {
         Ok(ids) => ids,
         Err(e) => {
             ipc::send(&Json::obj().set("type", "error").set("id", &id).set("message", e));
             return;
         }
     };
-    match run_turn(&engine, &id, &ids, &params, &cancel, 0) {
-        Ok(t) => ipc::send(&Json::obj().set("type", "done").set("id", &id).set("cancelled", t.cancelled).set("stats", done_json(&t, t.n, t.secs, t.ttft_ms))),
+    match run_turn(&engine, &id, &ids, &params, &cancel, base_len) {
+        Ok(t) => {
+            if api_tools.is_some() && t.whole > 0 {
+                let calls: Vec<Json> = t
+                    .calls
+                    .iter()
+                    .take(t.whole)
+                    .map(|c| {
+                        let args: Vec<Json> = c.args.iter().map(|(k, v)| Json::Arr(vec![Json::from(k.as_str()), Json::from(v.as_str())])).collect();
+                        Json::obj().set("name", c.name.as_str()).set("args", args)
+                    })
+                    .collect();
+                ipc::send(&Json::obj().set("type", "api_calls").set("id", &id).set("calls", calls));
+            }
+            ipc::send(&Json::obj().set("type", "done").set("id", &id).set("cancelled", t.cancelled).set("stats", done_json(&t, t.n, t.secs, t.ttft_ms)))
+        }
         Err(e) => ipc::send(&Json::obj().set("type", "error").set("id", &id).set("message", e)),
     }
 }

@@ -341,20 +341,23 @@ impl<'a> Parser<'a> {
                         b'u' => {
                             let hi = self.hex4()?;
                             let cp = if (0xD800..0xDC00).contains(&hi) {
+                                // Half of a pair is what is left when text is cut in the middle of an emoji.
+                                let next = self.i;
+                                let mut cp = 0xFFFD;
                                 if self.b[self.i..].starts_with(b"\\u") {
                                     self.i += 2;
                                     let lo = self.hex4()?;
-                                    if !(0xDC00..0xE000).contains(&lo) {
-                                        return Err("invalid surrogate pair".into());
+                                    if (0xDC00..0xE000).contains(&lo) {
+                                        cp = 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00);
+                                    } else {
+                                        self.i = next;
                                     }
-                                    0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
-                                } else {
-                                    return Err("lone surrogate".into());
                                 }
+                                cp
                             } else {
                                 hi
                             };
-                            out.push(char::from_u32(cp).ok_or("invalid code point")?);
+                            out.push(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER));
                         }
                         _ => return Err(format!("invalid escape at {}", self.i)),
                     }

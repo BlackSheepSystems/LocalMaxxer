@@ -103,6 +103,7 @@ fn hello() -> Json {
         .set("protocol", PROTOCOL)
         .set("phase", 1)
         .set("inference", true)
+        .set("api_tools", true)
 }
 
 fn error(id: Option<&str>, msg: impl Into<String>) -> Json {
@@ -499,6 +500,17 @@ fn handle(msg: Json, state: &Shared) {
             let effort = if on_pc { tokenizer::Effort::Off } else { msg.str_of("effort").and_then(tokenizer::Effort::parse).unwrap_or(tokenizer::Effort::Off) };
             let mut params = runtime::GenParams::for_effort(effort, max_tokens);
             params.think_limit = msg.num_of("think_limit").map(|v| v.max(0.0) as usize).unwrap_or(0);
+            if let Some(v) = msg.num_of("temp") {
+                params.temp = v.clamp(0.0, 2.0) as f32;
+            }
+            if let Some(v) = msg.num_of("top_p") {
+                params.top_p = v.clamp(0.0, 1.0) as f32;
+            }
+            if let Some(v) = msg.num_of("top_k") {
+                params.top_k = v.max(1.0) as usize;
+            }
+            params.no_tools = msg.bool_of("no_tools").unwrap_or(false);
+            let api_tools = msg.str_of("api_tools").filter(|t| !t.trim().is_empty()).map(str::to_string);
             let agent = msg.get("agent").map(|a| {
                 let mut cfg = tools::AgentCfg::new(a.str_of("workspace").map(std::path::PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(default_workspace));
                 cfg.allow = a.get("allow").and_then(|v| v.as_arr()).map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -531,7 +543,7 @@ fn handle(msg: Json, state: &Shared) {
                 }
                 None => {
                     std::thread::spawn(move || {
-                        runtime::generate(engine, gid.clone(), messages, params, cancel);
+                        runtime::generate(engine, gid.clone(), messages, params, cancel, api_tools);
                         let mut s = lock(&state);
                         s.gens.remove(&gid);
                         s.last_activity = Instant::now();

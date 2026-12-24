@@ -225,6 +225,11 @@ export class Downloads extends EventEmitter {
     return this.localScan;
   }
 
+  /** Chat models that can be loaded right now. */
+  readyChat(): VariantSpec[] {
+    return this.all().filter((v) => (v.model === 'qwen4-35b-a3b' || v.model === 'lfm2.5-8b-a1b') && v.id !== 'turbo' && this.states.get(key(v))?.status === 'done');
+  }
+
   /** The version to load: the one asked for if it is ready, otherwise any ready one. */
   pickReady(model: string, variant: string | undefined): string | undefined {
     const ready = this.all().filter((v) => v.model === model && v.id !== 'turbo' && this.states.get(key(v))?.status === 'done');

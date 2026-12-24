@@ -1,4 +1,4 @@
-import { AgentSettings, Bench, HwReport, ModelRec, Plan, newId, on, request, send } from './api.js';
+import { AgentSettings, Bench, HwReport, ModelRec, Plan, newId, on, request, send, ServerInfo } from './api.js';
 import { tiers as sharedTiers, myTier, withBits, needRam } from './tiers.js';
 import { FileRef, drop as dropFiles, fileChip, forModel, fromDataUrl, ingest, missing as filesMissing, prefetch } from './files.js';
 import { Step, ToolHandlers, agentHistory, fileOf, patchToolGroup, patchToolRow, summary as stepSummary, toolGroup, toolRow } from './agent.js';
@@ -1555,6 +1555,7 @@ export function runMain(root: HTMLElement, ctx: MainCtx, onRescan: () => void): 
     ['models', 'layers', 'Models'],
     ['voice', 'mic', 'Voice'],
     ['agent', 'agent', 'Tools'],
+    ['server', 'globe', 'Local server'],
     ['privacy', 'lock', 'Privacy & security'],
     ['look', 'palette', 'Appearance'],
     ['chats', 'chat', 'Chats'],
@@ -1575,6 +1576,65 @@ export function runMain(root: HTMLElement, ctx: MainCtx, onRescan: () => void): 
 
   function setRow(title: string, sub: string | null, control: HTMLElement | null): HTMLElement {
     return h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('div', { class: 'set-title' }, title), sub ? h('div', { class: 'set-sub' }, sub) : null), control);
+  }
+
+  let srv: ServerInfo | null = null;
+  let srvShown = false;
+  function serverCard(): HTMLElement {
+    const card = h('div', { class: 'card set-card' }, h('span', { class: 'set-muted' }, 'Loading…'));
+    let armed = false;
+    const copyBtn = (text: string) => h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { void window.lmx.copy(text); toast('Copied.'); } }, icon('copy', 14), 'Copy');
+    const change = async (p: Parameters<typeof window.lmx.server>[0]): Promise<void> => {
+      srv = (await window.lmx.server(p)) ?? srv;
+      draw();
+    };
+    const sw = (on: boolean, title: string, fn: () => void) => h('button', { class: `switch ${on ? 'on' : ''}`, role: 'switch', 'aria-checked': String(on), type: 'button', title, onclick: fn }, h('span', { class: 'knob' }));
+    const draw = () => {
+      const s = srv;
+      if (!s) return;
+      const status = !s.on ? 'Off. Turn it on to let other programs use the model through an OpenAI-compatible address.' : s.error ? `Not running: ${s.error}` : 'On while LocalMaxxer is open. One request is answered at a time.';
+      const rows = [setRow('Local server', status, sw(s.on, s.on ? 'Turn the server off' : 'Turn the server on', () => void change({ on: !s.on })))];
+      if (s.on) {
+        const port = h('input', { class: 'srv-port', type: 'number', min: '1024', max: '65535', value: String(s.port), 'aria-label': 'Port' }) as HTMLInputElement;
+        port.addEventListener('change', () => {
+          const n = Number(port.value);
+          if (Number.isInteger(n) && n >= 1024 && n <= 65535) void change({ port: n });
+          else {
+            toast('Use a port from 1024 to 65535.');
+            port.value = String(s.port);
+          }
+        });
+        rows.push(
+          setRow('Other devices on my network', s.lan ? 'On: devices on your local network can connect with the key. Windows may ask you to allow LocalMaxxer through the firewall. Only use this on a network you trust, because traffic is not encrypted.' : 'Off: only programs on this PC can connect.', sw(s.lan, s.lan ? 'Allow this PC only' : 'Allow other devices', () => void change({ lan: !s.lan }))),
+          ...s.urls.map((u, i) => setRow(i ? 'Address for other devices' : 'Address on this PC', u, copyBtn(u))),
+          setRow('Access key', srvShown ? s.key : 'Programs send this as the API key. Anyone who has it can use the model.', h('div', { class: 'row-acts' },
+            h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { srvShown = !srvShown; draw(); } }, srvShown ? 'Hide' : 'Show'),
+            copyBtn(s.key),
+            h('button', { class: `btn btn-sm ${armed ? 'btn-danger' : 'btn-ghost'}`, type: 'button', onclick: () => {
+              if (!armed) {
+                armed = true;
+                draw();
+                window.setTimeout(() => { if (armed) { armed = false; draw(); } }, 3000);
+                return;
+              }
+              armed = false;
+              void change({ newKey: true });
+              toast('New key made. The old one no longer works.');
+            } }, armed ? 'Click again to replace' : 'New key'),
+          )),
+          setRow('Context for connected programs', 'The model is loaded with at least this much. Coding agents usually need 64K or more. More context uses more memory.',
+            select(ctxSteps().filter((n) => n >= 8192 && (n <= ctxMax() || n === s.context)).map((n) => ({ value: String(n), label: ctxLabel(n) })), String(s.context), (v) => void change({ context: Number(v) }), { cls: 'sel-plain' })),
+          setRow('Port', 'Change it if another program already uses this one.', port),
+        );
+      }
+      card.replaceChildren(...rows);
+    };
+    draw();
+    void window.lmx.server().then((s) => {
+      srv = s ?? srv;
+      draw();
+    });
+    return card;
   }
 
   function renderModels() {
@@ -1773,6 +1833,7 @@ export function runMain(root: HTMLElement, ctx: MainCtx, onRescan: () => void): 
           ], thinkLimit(), (v) => store.save('thinkLimit', v), { cls: 'sel-plain', width: 290 })),
         ),
       ),
+      sec('server', 'globe', 'Local server', serverCard()),
       sec('privacy', 'lock', 'Privacy & security',
         h('div', { class: 'card set-card' },
           setRow('App lock', store.vaultOn() ? 'On. LocalMaxxer asks for your PIN when it opens. Chats and jobs are stored encrypted (AES-256, key made from your PIN with scrypt). Three wrong PINs erase everything.' : 'Ask for a PIN when LocalMaxxer opens and keep chats and jobs encrypted on disk. Three wrong PINs erase everything.', h('button', {

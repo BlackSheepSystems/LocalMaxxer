@@ -31,9 +31,11 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Json>> {
     let mut buf = vec![0u8; n];
     r.read_exact(&mut buf)?;
     let text = String::from_utf8(buf).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "frame is not utf-8"))?;
-    json::parse(&text)
-        .map(Some)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("bad json: {e}")))
+    // The frame was read in full, so the next one is intact. One bad message must not take the engine down.
+    Ok(Some(json::parse(&text).unwrap_or_else(|e| {
+        log("error", format!("ignored a message that is not valid JSON: {e}"));
+        Json::obj()
+    })))
 }
 
 pub fn log(level: &str, msg: impl AsRef<str>) {

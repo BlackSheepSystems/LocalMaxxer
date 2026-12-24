@@ -40,6 +40,7 @@ export interface LmxBridge {
   chooseWorkspace(): Promise<string | null>;
   perf(patch?: { maxSpeed?: boolean }): Promise<{ maxSpeed: boolean } | null>;
   showAgentBrowser(): Promise<boolean>;
+  server(patch?: { on?: boolean; lan?: boolean; port?: number; context?: number; newKey?: boolean }): Promise<ServerInfo | null>;
   keepAwake(on: boolean): Promise<boolean>;
   hubSearch(q: string): Promise<{ hits?: HubHit[]; error?: string } | null>;
   modelRepos(model: string): Promise<{ repos: string[]; error?: string } | null>;
@@ -85,6 +86,17 @@ export interface AgentSettings {
 }
 
 export type DlStatus = 'missing' | 'downloading' | 'checking' | 'verifying' | 'paused' | 'done' | 'error';
+
+export interface ServerInfo {
+  on: boolean;
+  running: boolean;
+  error: string | null;
+  lan: boolean;
+  port: number;
+  context: number;
+  key: string;
+  urls: string[];
+}
 
 export interface DlState {
   model: string;

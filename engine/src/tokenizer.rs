@@ -244,8 +244,16 @@ impl Tokenizer {
             return;
         }
         let mut ids = Vec::new();
-        for piece in b.chunks(4096) {
-            self.bpe(piece, &mut ids);
+        // Time grows with the square of the piece, and only text with no break at all is this long.
+        let mut rest = b;
+        while !rest.is_empty() {
+            let mut n = rest.len().min(512);
+            // Do not cut a character in half.
+            while n < rest.len() && n > 1 && rest[n] & 0xC0 == 0x80 {
+                n -= 1;
+            }
+            self.bpe(&rest[..n], &mut ids);
+            rest = &rest[n..];
         }
         if let Ok(mut c) = self.cache.lock() {
             if c.len() > 50_000 {

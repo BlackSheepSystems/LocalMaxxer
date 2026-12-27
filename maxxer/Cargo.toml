@@ -1,0 +1,31 @@
+[package]
+name = "maxxer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Finds, downloads, runs and serves mixture-of-experts models, locally or through a hosted provider"
+
+[dependencies]
+axum = "0.8"
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+futures-util = "0.3"
+getrandom = "0.3"
+percent-encoding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "stream", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+sysinfo = { version = "0.37", default-features = false, features = ["system", "disk"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "io-util", "sync", "time", "fs", "signal"] }
+tokio-stream = "0.1"
+toml = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2"
+
+[profile.release]
+lto = "thin"
+strip = true

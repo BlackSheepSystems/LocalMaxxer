@@ -1,0 +1,50 @@
+# Settings for maxxer. Everything here is optional.
+# Lines that start with "#: " are examples: remove those three characters to use them.
+
+# Where downloads go. Use single quotes for Windows paths.
+#: models_dir = 'D:\Models'
+
+# More folders that already hold GGUF models. The Hugging Face cache is always searched.
+#: extra_dirs = ['D:\LMStudio\models']
+
+# auto: LocalMaxxer's Rust engine when it can run the model, otherwise llama.cpp. Or "lmx" or "llama".
+engine = "auto"
+
+# Only needed when the programs are not on PATH or next to maxxer.
+#: lmx_engine = 'C:\Tools\lmx-engine.exe'
+#: llama_server = 'C:\Tools\llama.cpp\llama-server.exe'
+
+# LocalMaxxer's engine keeps the model's top 5 experts for each word and prefers experts that are already on the
+# graphics card for the rest. That is faster, but not quite the model as it was made. true turns it off.
+exact = false
+
+# Conversation length, in tokens.
+context = 32768
+
+port = 8585
+
+# Graphics memory in GiB, if it is detected wrongly.
+#: vram_gb = 16.0
+
+# Use this online model when a local one cannot be started.
+# This sends the conversation to that company. Leave it out to stay local.
+#: online_fallback = "openrouter/qwen/qwen3.8-flash-next"
+
+# Other servers. Ask for their models as "name/model". Keys are read from environment variables.
+#: [[provider]]
+#: name = "openrouter"
+#: base_url = "https://openrouter.ai/api/v1"
+#: api_key_env = "OPENROUTER_API_KEY"
+#: models = ["qwen/qwen3.8-flash-next"]
+
+# Strata, already serving on this computer.
+#: [[provider]]
+#: name = "strata"
+#: base_url = "http://127.0.0.1:8080/v1"
+#: api_key_env = "STRATA_API_KEY"
+
+# LocalMaxxer's own local server.
+#: [[provider]]
+#: name = "localmaxxer"
+#: base_url = "http://127.0.0.1:8484/v1"
+#: api_key_env = "LOCALMAXXER_API_KEY"

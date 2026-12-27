@@ -1,0 +1,51 @@
+name: maxxer
+
+on:
+  pull_request:
+    paths: [maxxer/**, .github/workflows/maxxer.yml]
+  push:
+    branches: [blacksheep]
+    paths: [maxxer/**, .github/workflows/maxxer.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: maxxer
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      # A copy of curl stands in for an engine: it must reach this computer, but not the internet.
+      - name: The firewall block works
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:MAXXER_HOME = Join-Path $env:RUNNER_TEMP 'maxxer'
+          New-Item -ItemType Directory $env:MAXXER_HOME | Out-Null
+          $exe = Join-Path $env:MAXXER_HOME 'llama-server.exe'
+          Copy-Item "$env:SystemRoot\System32\curl.exe" $exe
+          Set-Content "$env:MAXXER_HOME\maxxer.toml" "llama_server = '$exe'"
+          $web = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1' -PassThru
+          Start-Sleep 3
+          function Reaches($url) { & $exe -s -o NUL -m 20 $url; $LASTEXITCODE -eq 0 }
+          function Must($ok, $what) { if (-not $ok) { throw $what }; "ok: $what" }
+          Must (Reaches 'https://github.com') 'reaches the internet before'
+          .\target\release\maxxer.exe block; Must ($LASTEXITCODE -eq 0) 'block runs'
+          Must (-not (Reaches 'https://github.com')) 'cannot reach the internet when blocked'
+          Must (Reaches 'http://127.0.0.1:8123/') 'still reaches this computer when blocked'
+          .\target\release\maxxer.exe doctor | Tee-Object -Variable report
+          Must (($report -join "`n") -match 'blocked by the firewall') 'doctor reports the block'
+          .\target\release\maxxer.exe block --undo; Must ($LASTEXITCODE -eq 0) 'undo runs'
+          Must (Reaches 'https://github.com') 'reaches the internet after undo'
+          Stop-Process $web

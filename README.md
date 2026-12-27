@@ -5,6 +5,8 @@ This is a fork of [LocalMaxxer](https://github.com/LocalMaxxer/LocalMaxxer) 0.2.
 1. **Use models already on your PC.** The app finds compatible GGUF files in your model folder instead of only the ones it downloaded itself.
 2. **A local server.** Other programs, and other devices on your network if you allow them, can use the model through an OpenAI-compatible address. Coding agents can use their own tools with it.
 
+There is also **[maxxer](maxxer/README.md)**, a separate Rust program that finds, downloads and serves mixture-of-experts models from Hugging Face. It works without the app.
+
 ## Who made what
 
 **LocalMaxxer is the work of the [LocalMaxxer project](https://github.com/LocalMaxxer/LocalMaxxer).** The app, its inference engine and everything not listed here are theirs. Their documentation is kept in [README-ORIGINAL.md](README-ORIGINAL.md).
